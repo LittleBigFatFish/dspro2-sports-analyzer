@@ -15,6 +15,20 @@ import subprocess
 from .dataset_preparation import IMAGE_SUFFIXES, sha256
 
 
+def model_entries(models, base: Path):
+    """Resolve explicit model IDs and local paths while accepting legacy lists."""
+    entries = models.items() if isinstance(models, dict) else ((m, m) for m in models)
+    for model_id, path in entries:
+        checkpoint = (base / path).resolve()
+        if not checkpoint.is_file():
+            raise FileNotFoundError(f'Missing checkpoint for {model_id}: {checkpoint}')
+        yield model_id, checkpoint
+
+
+def audit_fingerprint(audit: Path):
+    return {name: sha256(audit / name) for name in ('images.csv', 'boxes.csv')}
+
+
 def source_group(relative) -> str:
     # Only a hint from the filename, not verified match metadata.
     stem = Path(relative).stem
@@ -91,6 +105,12 @@ def check_against_audit(view, audit_dir: Path):
 def build_view(root: Path, settings: dict, splits=None, base=Path('.')) -> list[dict]:
     """One dataset entry of configs/model_comparison.yaml; paths are relative to base."""
     view = yolo_view(root, splits or settings['splits'])
+    if settings.get('provenance'):
+        with (base / settings['provenance']).open(encoding='utf-8', newline='') as stream:
+            provenance = {row['image']: row for row in csv.DictReader(stream)}
+        for record in view:
+            row = provenance[record['image']]
+            record.update(data_source=row['dataset'], source=row['group'], game=row['game'])
     audit = base / settings['audit_run'] if settings.get('audit_run') else None
     if not audit and (settings.get('full_frames_only') or settings.get('apply_exclusions')):
         raise ValueError('Crop and exclusion filters need an audit_run')
@@ -104,6 +124,8 @@ def build_view(root: Path, settings: dict, splits=None, base=Path('.')) -> list[
         view = sample_view(view, settings['max_images'], settings['seed'])
     for record in view:
         record['image_sha256'] = sha256(root / record['image'])
+    if not view:
+        raise ValueError(f'Empty evaluation view: {root}')
     if audit:
         check_against_audit(view, audit)
     return view
@@ -129,10 +151,20 @@ def predict_view(detector, root: Path, view, imgsz: int, confidence: float) -> l
 def time_view(detector, root: Path, view, imgsz: int, confidence: float, warmup: int) -> list[dict]:
     for r in view[:warmup]:
         detector.predict(root / r['image'], imgsz, confidence)
+    if str(detector.device) == 'cpu':
+        def synchronize():
+            pass
+    else:
+        import torch
+        device = int(str(detector.device).removeprefix('cuda:'))
+        def synchronize():
+            torch.cuda.synchronize(device)
     rows = []
     for r in view:
+        synchronize()
         start = perf_counter()
         boxes, speed = detector.predict(root / r['image'], imgsz, confidence)
+        synchronize()
         rows.append({'image': r['image'], 'end_to_end_ms': (perf_counter()-start)*1000,
                      'preprocess_ms': speed['preprocess'], 'inference_ms': speed['inference'],
                      'postprocess_ms': speed['postprocess'], 'boxes': len(boxes)})
@@ -141,7 +173,7 @@ def time_view(detector, root: Path, view, imgsz: int, confidence: float, warmup:
 
 def summarise_timings(values) -> dict:
     return {'n': len(values), 'median_ms': statistics.median(values),
-            'p90_ms': statistics.quantiles(values, n=10, method='inclusive')[8]}
+            'p90_ms': statistics.quantiles(values, n=10, method='inclusive')[8] if len(values) > 1 else values[0]}
 
 
 def environment(device) -> dict:

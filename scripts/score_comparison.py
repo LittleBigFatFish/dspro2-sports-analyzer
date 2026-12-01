@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from sports_analyzer.annotations.yolo import Box, load_names
-from sports_analyzer.comparison import new_run_dir, view_digest
+from sports_analyzer.comparison import new_run_dir, view_digest, audit_fingerprint
 from sports_analyzer.dataset_preparation import git_state, sha256
-from sports_analyzer.evaluation import (GT_MAPPING, PRED_MAPPING, remap, match, ranked_curve,
+from sports_analyzer.evaluation import (GT_MAPPING, PRED_MAPPING, remap, match, centre_match, ranked_curve,
                                         interpolated_ap, wilson)
 
 LABELS = ('person', 'ball')
@@ -29,12 +29,18 @@ def read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(stream))
 
 
+def model_name(model) -> str:
+    # Fine-tuned weights are named by their run, outputs/training/<run>/weights/best.pt.
+    path = Path(model)
+    return f'{path.parents[1].name}/{path.stem}' if path.parent.name == 'weights' else path.stem
+
+
 def variant(manifest) -> str:
     # Runs before the NMS-free comparison have no variant field.
     return manifest.get('variant', 'default')
 
 
-def find_runs(runs_root: Path, names=None):
+def find_runs(runs_root: Path, names=None, allow_limited=False):
     """Latest complete run per view, model and size; --limit runs are skipped."""
     folders = [runs_root / n for n in names] if names else sorted(p for p in runs_root.iterdir() if p.is_dir())
     latest, skipped = {}, []
@@ -43,25 +49,44 @@ def find_runs(runs_root: Path, names=None):
             skipped.append({'run_id': folder.name, 'reason': 'incomplete'})
             continue
         manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
-        if manifest.get('args', {}).get('limit'):
+        if manifest.get('args', {}).get('limit') and not allow_limited:
             skipped.append({'run_id': folder.name, 'reason': 'limited quick check'})
             continue
         key = (manifest['dataset']['name'], manifest['dataset']['view_sha256'], manifest['model'], variant(manifest),
-               manifest['imgsz'])
+               manifest['imgsz'], manifest.get('model_sha256'), manifest.get('config_sha256'),
+               manifest.get('confidence'), manifest.get('device'))
         if key in latest:
             skipped.append({'run_id': latest[key][0].name, 'reason': f'superseded by {folder.name}'})
         latest[key] = folder, manifest
     return sorted(latest.values(), key=lambda item: item[0].name), skipped
 
 
-def load_run(folder: Path, manifest):
+def validate_protocol_runs(runs):
+    """A protocol compares one run per model under a single set of conditions."""
+    manifests = [manifest for _, manifest in runs]
+    if len({m['model'] for m in manifests}) != len(manifests):
+        raise ValueError('Select exactly one run per model for protocol scoring')
+    keys = {
+        (m['dataset']['name'], m['dataset']['view_sha256'],
+         json.dumps(m['dataset'].get('audit_sha256'), sort_keys=True),
+         m['imgsz'], variant(m), m['confidence'], m['device'],
+         json.dumps(m.get('inference'), sort_keys=True))
+        for m in manifests
+    }
+    if len(keys) != 1:
+        raise ValueError('Protocol runs must use the same dataset view, audit and inference settings')
+
+
+def load_run(folder: Path, manifest, mapping=PRED_MAPPING):
     if sha256(folder / 'predictions.json') != manifest['predictions_sha256']:
         raise ValueError(f'{folder.name}: predictions.json differs from its manifest')
     records = json.loads((folder / 'predictions.json').read_text(encoding='utf-8'))['images']
     if len(records) != manifest['dataset']['images'] or view_digest(records) != manifest['dataset']['view_sha256']:
         raise ValueError(f'{folder.name}: predictions do not match the recorded view')
+    if len({r['image'] for r in records}) != len(records):
+        raise ValueError(f'{folder.name}: duplicate prediction records')
     predictions = {r['image']: remap([Box(b['label'], tuple(b['xyxy']), b['score']) for b in r['boxes']],
-                                     PRED_MAPPING, strict=False) for r in records}
+                                     mapping, strict=False) for r in records}
     return records, predictions
 
 
@@ -108,13 +133,15 @@ def size_bin(side: float, edges) -> str:
     return f'<{low}' if side < low else f'{low}-{high}' if side <= high else f'>{high}'
 
 
-def score_images(truth, predictions, sizes, ignore, imgsz, thresholds, ignore_iou, edges):
+def score_images(truth, predictions, sizes, ignore, imgsz, thresholds, ignore_iou, edges, margin, labels=LABELS, gt_mapping=GT_MAPPING):
     # A confidence cut keeps a prefix of the ranking, so one pass serves every cut.
     scored = {}
     for name, boxes in truth.items():
-        for label in LABELS:
-            gt = [b for b in boxes if GT_MAPPING[b.label] == label]
+        for label in labels:
+            gt = [b for b in boxes if gt_mapping[b.label] == label]
             pred = [b for b in predictions.get(name, []) if b.label == label]
+            if label == 'ball':
+                scored[name, 'ball_centre'] = centre_match(gt, pred, margin)
             order, results = match(gt, pred, thresholds, ignore.get(name, ()), ignore_iou)
             scores = np.array([pred[i].score for i in order], float)
             classes = np.array([b.label for b in gt], str)
@@ -131,6 +158,10 @@ def pooled(scored, names, label, threshold):
     return [np.concatenate([p[i] for p in parts]) if parts else np.array([]) for i in range(5)]
 
 
+def centre_scores(scored, names):
+    return np.concatenate([scored[n, 'ball_centre'] for n in names] or [np.zeros(0)])
+
+
 def ap(scores, matched, total):
     return interpolated_ap(*ranked_curve(scores, matched, total)) if total else None
 
@@ -141,18 +172,32 @@ def proportion(metric, hits, n):
 
 
 def group_metrics(scored, names, settings, full=True) -> list[dict]:
-    c, t = settings['report_confidence'], settings['match_iou']
+    c, t, m = settings['report_confidence'], settings['match_iou'], settings['ball_centre_margin']
     rows = []
-    for label in LABELS:
+    counts = np.zeros(3, dtype=int)
+    ap50, ap5095 = [], []
+    for label in settings.get('labels', LABELS):
         scores, matched, gt_scores, classes, bins = pooled(scored, names, label, t)
-        rows.append({'metric': f'{label}_AP50', 'value': ap(scores, matched, len(gt_scores)),
+        ap_scores, ap_matches, *_ = pooled(scored, names, label, .5)
+        rows.append({'metric': f'{label}_AP50', 'value': ap(ap_scores, ap_matches, len(gt_scores)),
                      'low': None, 'high': None, 'n': len(gt_scores)})
+        kept = scores >= c
+        tp = int((matched & kept).sum())
+        fp = int(kept.sum()) - tp
+        fn = len(gt_scores) - tp
+        counts += (tp, fp, fn)
+        ap50.append(rows[-1]['value'])
+        rows.extend(operating_metrics(label, tp, fp, fn))
         rows.append(proportion(f'{label}_recall_c{c}_iou{t}', (gt_scores >= c).sum(), len(gt_scores)))
+        if label == 'ball':
+            centres = centre_scores(scored, names)
+            rows.append(proportion(f'ball_centre_recall_c{c}_m{m}px', (centres >= c).sum(), len(centres)))
         if not full:
             continue
         values = [ap(*pooled(scored, names, label, u)[:2], len(gt_scores)) for u in settings['ap_iou']]
         rows.append({'metric': f'{label}_AP50-95', 'value': None if None in values else sum(values)/len(values),
                      'low': None, 'high': None, 'n': len(gt_scores)})
+        ap5095.append(rows[-1]['value'])
         for u in settings['grid_iou']:
             scores, matched, gt_scores, _, _ = pooled(scored, names, label, u)
             for cut in settings['grid_confidence']:
@@ -169,7 +214,23 @@ def group_metrics(scored, names, settings, full=True) -> list[dict]:
                 selected = bins == bin_name
                 rows.append(proportion(f'ball_recall_size{bin_name}_c{c}_iou{t}',
                                        (gt_scores[selected] >= c).sum(), selected.sum()))
+    rows.extend(operating_metrics('micro', *map(int, counts)))
+    for name, values in (('mAP50', ap50), ('mAP50-95', ap5095)):
+        valid = [v for v in values if v is not None]
+        if values:
+            rows.append(metric_row(name, sum(valid) / len(valid) if valid else None, len(valid)))
     return rows
+
+
+def metric_row(metric, value, n=None):
+    return {'metric': metric, 'value': value, 'low': None, 'high': None, 'n': n}
+
+
+def operating_metrics(label, tp, fp, fn):
+    return [metric_row(f'{label}_{name}', value) for name, value in
+            (('TP', tp), ('FP', fp), ('FN', fn), ('GT', tp+fn),
+             ('F1', 2*tp/(2*tp+fp+fn) if tp+fp+fn else None))] + [
+        proportion(f'{label}_precision', tp, tp+fp), proportion(f'{label}_recall', tp, tp+fn)]
 
 
 def weighted_ap(matched, owner, weights, totals):
@@ -226,20 +287,21 @@ def write_csv(path: Path, rows, fields):
 
 
 def primary_table(rows, notes, settings, small):
-    c, t = settings['report_confidence'], settings['match_iou']
+    c, t, m = settings['report_confidence'], settings['match_iou'], settings['ball_centre_margin']
     wanted = {'images': 'images', 'person_AP50': 'person_AP50', 'ball_AP50': 'ball_AP50',
-              f'person_recall_c{c}_iou{t}': 'person_recall', f'ball_recall_c{c}_iou{t}': 'ball_recall'}
+              f'person_recall_c{c}_iou{t}': 'person_recall', f'ball_recall_c{c}_iou{t}': 'ball_recall',
+              f'ball_centre_recall_c{c}_m{m}px': 'ball_centre_recall'}
     table = defaultdict(dict)
     for row in rows:
         name = wanted.get(row['metric'])
         if name is None or (row['run_id'], row['group']) in small:
             continue
-        values = table[row['dataset'], row['group'], Path(row['model']).stem, row['variant'], row['imgsz'], row['run_id']]
+        values = table[row['dataset'], row['group'], model_name(row['model']), row['variant'], row['imgsz'], row['run_id']]
         if name == 'images':
             values['images'] = row['value']
             continue
         values.update({name: row['value'], f'{name}_low': row['low'], f'{name}_high': row['high']})
-        if 'recall' in name:
+        if name in ('person_recall', 'ball_recall'):
             values[name.replace('recall', 'n')] = row['n']
     return sorted(({'dataset': dataset, 'group': group, 'note': notes.get((dataset, group), ''), 'model': model,
                     'variant': name, 'imgsz': imgsz, 'run_id': run_id, **values}
@@ -250,7 +312,8 @@ def primary_table(rows, notes, settings, small):
 PRIMARY_FIELDS = ['dataset', 'group', 'note', 'model', 'variant', 'imgsz', 'run_id', 'images',
                   'person_AP50', 'person_AP50_low', 'person_AP50_high', 'ball_AP50', 'ball_AP50_low', 'ball_AP50_high',
                   'person_recall', 'person_recall_low', 'person_recall_high', 'person_n',
-                  'ball_recall', 'ball_recall_low', 'ball_recall_high', 'ball_n']
+                  'ball_recall', 'ball_recall_low', 'ball_recall_high', 'ball_n',
+                  'ball_centre_recall', 'ball_centre_recall_low', 'ball_centre_recall_high']
 
 
 def cross_check(rows, settings, base: Path):
@@ -304,7 +367,7 @@ def ball_figure(target, rows, panels, settings, colours):
                             yerr=[[row['value']-row['low']], [row['high']-row['value']]], fmt='os^'[k % 3],
                             color=colours[k], markersize=6, capsize=3, lw=1.5,
                             label=None if f'imgsz {size}' in ax.get_legend_handles_labels()[1] else f'imgsz {size}')
-        ax.set_xticks(range(len(models)), [Path(m).stem + ('' if v == 'default' else f'\n{v}') for m, v in models],
+        ax.set_xticks(range(len(models)), [model_name(m) + ('' if v == 'default' else f'\n{v}') for m, v in models],
                       fontsize=8)
         ax.set_title(f'{title_of(settings, dataset)}\n{group} (n={n} balls)', fontsize=9)
         ax.set_ylim(0, 1)
@@ -328,16 +391,18 @@ def figures(target: Path, rows, curves, settings):
     # A run set without ball labels has no panel to draw.
     if panels:
         ball_figure(target, rows, panels, settings, colours)
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6), layout='constrained')
-    for ax, label in zip(axes, LABELS):
-        for k, ((dataset, group), curve) in enumerate(curves.items()):
+    labels = settings.get('labels', LABELS)
+    fig, axes = plt.subplots(1, len(labels), figsize=(6*len(labels), 4.6), layout='constrained', squeeze=False)
+    for ax, label in zip(axes[0], labels):
+        for k, ((dataset, group, model), curve) in enumerate(curves.items()):
             recalls, precisions, total = curve[label]
             ax.plot(recalls, precisions, color=colours[k % len(colours)], lw=2, ls=['-', '--', '-.', ':'][k % 4],
-                    label=f'{title_of(settings, dataset)}, {group} (n={total})')
-        ax.set(title=f'{label}: precision-recall at IoU {t}, {Path(settings["figure_model"]).stem} imgsz '
+                    label=f'{model_name(model)}, {group} (n={total})')
+        ax.set(title=f'{label}: precision-recall at IoU {t}, imgsz '
                      f'{settings["figure_imgsz"]}', xlabel='Recall', ylabel='Precision', xlim=(0, 1), ylim=(0, 1.02))
         ax.grid(alpha=0.2)
-        ax.legend(fontsize=7)
+        if curves:
+            ax.legend(fontsize=7)
     fig.savefig(target / 'pr_curves.png', dpi=150)
     plt.close(fig)
 
@@ -345,8 +410,11 @@ def figures(target: Path, rows, curves, settings):
 def score_run(folder: Path, manifest, settings, thresholds, truths: dict):
     dataset = settings['datasets'].get(manifest['dataset']['name'], {})
     root = ROOT / manifest['dataset']['root']
-    audit = ROOT / settings['audit_root'] / manifest['dataset']['audit_run']
-    records, predictions = load_run(folder, manifest)
+    audit = Path(manifest['dataset']['audit_path']) if 'audit_path' in manifest['dataset'] else (
+        ROOT / settings['audit_root'] / manifest['dataset']['audit_run'])
+    if 'audit_sha256' in manifest['dataset'] and audit_fingerprint(audit) != manifest['dataset']['audit_sha256']:
+        raise ValueError(f'{folder.name}: audit changed after inference')
+    records, predictions = load_run(folder, manifest, settings.get('pred_mapping', PRED_MAPPING))
     records = describe(records, dataset)
     key = (root, audit, manifest['dataset']['view_sha256'])
     if key not in truths:
@@ -354,7 +422,8 @@ def score_run(folder: Path, manifest, settings, thresholds, truths: dict):
     truth, sizes = truths[key]
     ignore = load_ignore(root)
     scored = score_images(truth, predictions, sizes, ignore, manifest['imgsz'], thresholds,
-                          settings['ignore_iou'], settings['ball_size_edges'])
+                          settings['ignore_iou'], settings['ball_size_edges'], settings['ball_centre_margin'],
+                          settings.get('labels', LABELS), settings.get('gt_mapping', GT_MAPPING))
     return records, scored, sum(len(v) for k, v in ignore.items() if k in truth)
 
 
@@ -373,7 +442,7 @@ def score_groups(scored, groups, clusters, settings, base) -> list[dict]:
             for row in metrics:
                 if row['metric'].endswith('_AP50'):
                     row['low'], row['high'] = cluster_bootstrap_ap(
-                        scored, clusters, row['metric'].split('_')[0], settings['match_iou'],
+                        scored, clusters, row['metric'].split('_')[0], .5,
                         boot['resamples'], boot['seed'])
         metrics.append({'metric': 'images', 'value': len(names), 'low': None, 'high': None, 'n': len(names)})
         rows.extend({**base, 'group': group, **row} for row in metrics)
@@ -401,10 +470,24 @@ def main():
     parser.add_argument('--config', type=Path, default=ROOT / 'configs/scoring.yaml')
     parser.add_argument('--runs', nargs='+', help='run ids under the runs folder; default all')
     parser.add_argument('--note', default='')
+    parser.add_argument('--allow-limited', action='store_true', help='Score explicitly selected smoke runs')
     args = parser.parse_args()
     settings = yaml.safe_load(args.config.read_text(encoding='utf-8'))
-    thresholds = sorted(set(settings['ap_iou']) | set(settings['grid_iou']) | {settings['match_iou']})
-    runs, skipped = find_runs(ROOT / settings['runs'], args.runs)
+    thresholds = sorted(set(settings['ap_iou']) | set(settings['grid_iou']) | {settings['match_iou'], .5})
+    if not args.runs and (args.allow_limited or settings.get('protocol')):
+        parser.error('Protocol scoring and --allow-limited require explicit --runs')
+    runs, skipped = find_runs(ROOT / settings['runs'], args.runs, args.allow_limited)
+    if 'models' in settings:
+        runs = [(folder, manifest) for folder, manifest in runs if manifest['model'] in settings['models']]
+    if not runs:
+        parser.error('No eligible prediction runs')
+    if settings.get('protocol'):
+        try:
+            validate_protocol_runs(runs)
+        except ValueError as error:
+            parser.error(str(error))
+    if any(m['confidence'] > settings['report_confidence'] for _, m in runs):
+        parser.error('Operating confidence is below the saved prediction floor')
     rows, notes, curves, used, truths, small = [], {}, {}, [], {}, set()
     for folder, manifest in runs:
         name = manifest['dataset']['name']
@@ -418,16 +501,18 @@ def main():
         base = {'run_id': folder.name, 'dataset': name, 'model': manifest['model'], 'variant': variant(manifest),
                 'imgsz': manifest['imgsz']}
         rows.extend(score_groups(scored, groups, clusters_of(records, dataset.get('bootstrap_by')), settings, base))
-        if (manifest['model'], variant(manifest), manifest['imgsz']) == \
-                (settings['figure_model'], 'default', settings['figure_imgsz']):
+        if settings.get('plot_all_models') or (manifest['model'], variant(manifest), manifest['imgsz']) == (
+                settings['figure_model'], 'default', settings['figure_imgsz']):
             for group, names, _ in groups:
                 if group in dataset.get('figure_groups', []):
-                    curves[name, group] = {}
-                    for label in LABELS:
+                    key = (name, group, manifest['model'])
+                    curves[key] = {}
+                    for label in settings.get('labels', LABELS):
                         scores, matched, gt_scores, _, _ = pooled(scored, names, label, settings['match_iou'])
-                        curves[name, group][label] = (*ranked_curve(scores, matched, len(gt_scores)), len(gt_scores))
+                        curves[key][label] = (*ranked_curve(scores, matched, len(gt_scores)), len(gt_scores))
         used.append({'run_id': folder.name, 'dataset': name, 'model': manifest['model'], 'variant': variant(manifest),
-                     'model_sha256': manifest['model_sha256'], 'imgsz': manifest['imgsz'],
+                     'model_sha256': manifest['model_sha256'], 'checkpoint': manifest.get('checkpoint'),
+                     'manifest_sha256': sha256(folder / 'manifest.json'), 'imgsz': manifest['imgsz'],
                      'images': manifest['dataset']['images'], 'view_sha256': manifest['dataset']['view_sha256'],
                      'audit_run': manifest['dataset']['audit_run'], 'predictions_sha256': manifest['predictions_sha256'],
                      'confidence': manifest['confidence'], 'device': manifest['device'],
@@ -450,18 +535,21 @@ def main():
             print(f'{name} {Path(combo[0]).stem} {combo[1]} {combo[2]}: pooled', flush=True)
     target = new_run_dir(ROOT / settings['output'])
     write_csv(target / 'metrics.csv', rows, FIELDS)
-    write_csv(target / 'primary.csv', primary_table(rows, notes, settings, small), PRIMARY_FIELDS)
-    check = cross_check(rows, settings, ROOT) if (ROOT / settings['reference']['path']).is_file() else []
+    if tuple(settings.get('labels', LABELS)) in (LABELS, tuple(reversed(LABELS))):
+        write_csv(target / 'primary.csv', primary_table(rows, notes, settings, small), PRIMARY_FIELDS)
+    check = cross_check(rows, settings, ROOT) if settings.get('reference') and (ROOT / settings['reference']['path']).is_file() else []
     if check:
         write_csv(target / 'crosscheck.csv', check, ['imgsz', 'label', 'metric', 'reference', 'scored', 'difference'])
     figures(target, rows, curves, settings)
     import matplotlib
     manifest = {'runs': used, 'pooled': pools, 'skipped_runs': skipped, 'config': settings,
-                'args': vars(args) | {'config': str(args.config)},
+                'args': vars(args) | {'config': str(args.config)}, 'config_sha256': sha256(args.config),
                 'notes': {f'{d} {g}': n for (d, g), n in notes.items() if n},
                 'interval_methods': {'recall_precision': 'Wilson 95%, n = ground-truth boxes (recall) or kept predictions (precision)',
                                      'AP50': 'cluster bootstrap by clip, percentile 95%, dataset or pool total only, where at least '
-                                             f'{settings["bootstrap"]["min_clusters"]} clips'},
+                                             f'{settings["bootstrap"]["min_clusters"]} clips',
+                                     'ball_centre_recall': f'predicted ball centre inside the truth box grown by '
+                                                           f'{settings["ball_centre_margin"]} px, greedy in score order; Wilson 95%'},
                 'git': git_state(), 'python': platform.python_version(), 'numpy': np.__version__,
                 'matplotlib': matplotlib.__version__,
                 'code_sha256': {'script': sha256(Path(__file__)),
