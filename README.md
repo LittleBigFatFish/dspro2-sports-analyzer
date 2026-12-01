@@ -20,7 +20,22 @@ py -3.12 scripts/setup.py
 py -3.12 scripts/setup.py lab
 ```
 
-On Linux x86-64, use `python3.12` in place of `py -3.12`. The script uses the project interpreter directly. A CPU environment is created in `.venv`; keep a separate CUDA environment for GPU experiments.
+On Linux x86-64 and WSL2, use Python 3.12 from your distribution or Python version manager. Setup installs into the project-local `.venv`. Both `app` and `lab` launch through its interpreter.
+
+| Operation | Linux / WSL2 | Windows PowerShell |
+| --- | --- | --- |
+| CPU setup or switch from CUDA to CPU | `python3.12 scripts/setup.py setup --device cpu` | `py -3.12 scripts/setup.py setup --device cpu` |
+| CUDA setup or switch from CPU to CUDA | `python3.12 scripts/setup.py setup --device cuda` | `py -3.12 scripts/setup.py setup --device cuda` |
+
+Running setup without `--device` selects CPU. The CPU pins are `torch==2.14.1+cpu` and `torchvision==0.29.1+cpu`. CUDA selects `torch==2.14.1+cu130` and `torchvision==0.29.1+cu130` from the official PyTorch cu130 index. Repeating setup with the same mode reuses matching wheels. Switching modes replaces the Torch builds in the same `.venv`.
+
+For WSL2, install a [CUDA-capable NVIDIA driver on the Windows host](https://learn.microsoft.com/en-us/windows/ai/directml/gpu-cuda-in-wsl) and check GPU visibility with `nvidia-smi` inside WSL2. The PyTorch wheel supplies the CUDA runtime it uses. A separate CUDA toolkit is unnecessary for this setup. NVIDIA advises against installing a Linux display driver inside WSL2.
+
+Setup checks installed dependencies and verifies the selected device with a tensor calculation and local YOLO26n inference. Expected CUDA output includes `Verified cuda:0`, `torch.version.cuda=13.0`, the GPU name, `tensor check OK` and `YOLO26n smoke inference OK on cuda:0`. CPU output reports `Verified cpu`, `torch.version.cuda=None` and inference on `cpu`.
+
+Runtime verification was performed on WSL2/Linux x86-64 with Python 3.12 and an RTX 5070. The official index also lists the pinned Python 3.12 wheels for Windows x64. Native Windows and native Linux were outside this runtime test.
+
+The setup flag selects the installed PyTorch build. The Streamlit app currently explicitly runs its detector on CPU even in a CUDA environment. The package and hardware verification in setup explicitly use the selected device.
 
 **3. Explore.** JupyterLab opens [02_dataset_preparation.ipynb](notebooks/02_dataset_preparation.ipynb). Select the Python 3 kernel offered by this server and **Kernel → Restart Kernel and Run All Cells**. The first audit should report **612 images: 512 train, 100 validation; 10,136 boxes**. Continue through the class distributions, box sizes and original frames with annotations. Section 6 runs YOLO26n on the validation split at two resolutions and can take longer on a laptop. Generated reports go into `outputs/dataset_preparation/<run>/`. Stop the server with Ctrl+C in its terminal. Later, only the `lab` command is needed.
 
@@ -69,7 +84,7 @@ App checks (after installing the dependencies):
 
 | Local path | Contents |
 | --- | --- |
-| `.venv/` | CPU PyTorch and Torchvision from the PyTorch CPU index, pinned project dependencies, JupyterLab, kernel and Streamlit |
+| `.venv/` | PyTorch and Torchvision from the selected PyTorch index (CPU by default, CUDA 13.0 optional), pinned project dependencies, JupyterLab, kernel and Streamlit |
 | `data/raw/Football-Image-Dataset/` | Full [Football Image Dataset](https://github.com/skaczylo/Football-Image-Dataset) by skaczylo (CC BY 4.0), including source README and license on download. Revision `264212872f1bfa6a9a3413f298793474da741aec`, as recorded in the datasheet |
 | `models/yolo26n.pt` | Pretrained detection weights, verified against the size and SHA-256 in [models/MANIFEST.json](models/MANIFEST.json) before loading |
 
@@ -84,7 +99,7 @@ Setup verifies the reference image and label contents on repeat runs. Existing i
 
 ## If setup stops
 
-- **Python not found:** check `py -3.12 --version`. A different default Python is fine. Do not reuse a .venv copied from another machine.
-- **Download interrupted:** rerun setup. Allow access to GitHub and its asset hosts, PyPI and the PyTorch CPU package index. The failing command or path is printed; no TLS bypass is needed.
+- **Python not found:** check `py -3.12 --version`. On Linux check `python3.12 --version`. If setup reports an incomplete or incompatible `.venv`, move it aside before retrying.
+- **Download interrupted:** rerun setup with the same device option. Allow access to GitHub and its asset hosts, PyPI and the selected PyTorch package index. The failing command or path is printed; no TLS bypass is needed.
 - **Existing data or model differs:** keep a backup and move the reported file/directory aside before rerunning. The bootstrap expects the original dataset and weights, not corrected labels or your own fine-tuned checkpoint.
 - **Browser did not open:** use the local URL printed by JupyterLab or Streamlit. For an import error in PyCharm, check that the notebook uses this repository's .venv.
