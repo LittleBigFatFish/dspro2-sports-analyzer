@@ -2,6 +2,7 @@
 from collections import Counter
 import hashlib
 import logging
+import os
 from pathlib import Path
 import sys
 
@@ -18,6 +19,28 @@ from sports_analyzer.visualization import draw_detections
 
 LOGGER = logging.getLogger(__name__)
 MODEL_PATH = ROOT / 'models/yolo26n.pt'
+COMBINED_LABEL = 'combined · fine-tuned YOLO26n'
+PRETRAINED_LABEL = 'YOLO26n · pretrained'
+COMBINED_CLASSES = {0: 'ball', 1: 'player', 2: 'referee'}
+
+
+class CombinedModelError(ValueError):
+    pass
+
+
+def combined_path():
+    configured = os.environ.get('FOOTBALL_COMBINED_CHECKPOINT') or 'models/combined.pt'
+    return ROOT / Path(configured).expanduser()
+
+
+def load_detector(path, combined):
+    if not combined:
+        return Detector(path, device='cpu')
+    detector = Detector(path, device='cpu', nms=False)
+    if detector.model.names != COMBINED_CLASSES:
+        raise CombinedModelError('Invalid combined checkpoint. Expected classes '
+                                 '0=ball, 1=player, 2=referee.')
+    return detector
 
 
 def main():
@@ -28,11 +51,15 @@ def main():
     with st.sidebar:
         st.header('Analysis settings')
         st.selectbox('Sport', ['Football'], disabled=True)
-        imgsz = st.selectbox('Model input size', [640, 1280])
+        model_label = st.selectbox('Detector', [PRETRAINED_LABEL, COMBINED_LABEL])
+        combined = model_label == COMBINED_LABEL
+        model_path = combined_path() if combined else MODEL_PATH
+        imgsz = st.selectbox('Model input size', [640, 1280], index=int(combined),
+                             key=f'input_size_{combined}')
         confidence = st.slider('Minimum confidence', 0.05, 0.95, 0.25, 0.05)
-        st.caption('Model: YOLO26n · pretrained · CPU')
-        st.caption('Detects people and sports balls. Player roles, teams and '
-                   'possession are not yet identified.')
+        st.caption('CPU inference')
+        st.caption('Detects ball, player and referee.' if combined else
+                   'Detects people and sports balls.')
 
     uploaded = st.file_uploader('Choose an image', type=['jpg', 'jpeg', 'png'],
                                 max_upload_size=10)
@@ -57,7 +84,8 @@ def main():
         st.session_state.upload_id = upload_id
 
     image = st.session_state.image
-    request_key = (upload_id, imgsz, confidence)
+    model_key = (model_label, model_path)
+    request_key = (upload_id, model_key, imgsz, confidence)
     previous = st.session_state.get('result')
     if previous is not None and previous['key'] != request_key:
         st.session_state.pop('result', None)
@@ -68,9 +96,14 @@ def main():
         st.image(image, width='stretch')
         st.caption(f'{image.width} × {image.height} pixels')
 
-    if not MODEL_PATH.is_file():
-        st.error('Model weights are missing. Run '
-                 '`py -3.12 scripts/setup.py` from the project root, then reload this page.')
+    if not model_path.is_file():
+        st.session_state.pop('result', None)
+        if combined:
+            st.error(f'Combined checkpoint is missing at {model_path}. '
+                     'Set FOOTBALL_COMBINED_CHECKPOINT to the local combined best.pt and restart the app.')
+        else:
+            st.error('Model weights are missing. Run '
+                     '`py -3.12 scripts/setup.py` from the project root, then reload this page.')
         return
 
     if st.button('Analyse image', type='primary'):
@@ -78,19 +111,24 @@ def main():
         try:
             with st.spinner('Detecting objects …'):
                 # One model per browser session; no shared mutable predictor.
-                if 'detector' not in st.session_state:
-                    st.session_state.detector = Detector(MODEL_PATH, device='cpu')
+                if st.session_state.get('detector_key') != model_key:
+                    st.session_state.detector = load_detector(model_path, combined)
+                    st.session_state.detector_key = model_key
                 boxes, timings = st.session_state.detector.predict_image(
                     image, imgsz=imgsz, confidence=confidence
                 )
                 annotated = draw_detections(image, boxes)
                 st.session_state.result = {
                     'key': request_key, 'png': encode_png(annotated),
-                    'boxes': boxes, 'timings': timings,
+                    'boxes': boxes, 'timings': timings, 'model_label': model_label,
                 }
+        except CombinedModelError as exc:
+            st.error(str(exc))
+            return
         except Exception:
             LOGGER.exception('Image analysis failed')
             st.session_state.pop('detector', None)
+            st.session_state.pop('detector_key', None)
             st.error('Analysis failed. See the terminal for details. '
                      'Check the model and environment, then try again.')
             return
@@ -101,6 +139,7 @@ def main():
         if result is None:
             st.info('Click “Analyse image” to see the result.')
         else:
+            st.caption(f"Detector: {result['model_label']} · CPU")
             st.image(result['png'], width='stretch')
             st.download_button('Download annotated image', data=result['png'],
                                file_name='football-annotated.png', mime='image/png',
