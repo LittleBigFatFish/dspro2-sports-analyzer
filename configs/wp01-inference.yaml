@@ -1,0 +1,25 @@
+device: 0
+dataset: shared_validation
+image_sizes: [1280]
+confidence: 0.001
+inference: {nms: false, half: false, max_det: 300, iou: 0.7}
+output: outputs/wp01/predictions
+models:
+  pretrained: /home/johan/projects/dspro2-training/models/yolo26n.pt
+  football_only: /home/johan/projects/dspro2-training/outputs/training/20261121T230242247023Z/weights/best.pt
+  combined_no_soccana: /home/johan/projects/dspro2-training/outputs/training/20261121T231102301370Z/weights/best.pt
+  combined: /home/johan/projects/dspro2-training/outputs/training/20261122T001834433305Z/weights/best.pt
+datasets:
+  shared_validation:
+    root: /home/johan/projects/dspro2-training/data/processed/training/combined
+    provenance: /home/johan/projects/dspro2-training/data/processed/training/combined/images.csv
+    splits: [val]
+    audit_run: outputs/wp01/audits/20261201T160935771837Z
+latency:
+  dataset: shared_validation
+  split: val
+  images: 120
+  seed: 42
+  warmup: 20
+  confidence: 0.25
+  output: outputs/wp01/latency
