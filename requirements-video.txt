@@ -1,0 +1,2 @@
+# Additional dependency for the Ultralytics 8.4.177 ByteTrack backend.
+lap==0.5.12
