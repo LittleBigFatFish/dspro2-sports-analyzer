@@ -1,2 +1,2 @@
-# Web interface; install with requirements-cpu.txt as constraints.
+# Web interface. Setup applies the requirements for the selected Torch build.
 streamlit==1.67.0
