@@ -1,0 +1,22 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Eye check of the team split per clip and per tracked player on video without team labels, so no accuracy.
+# Feature step, split classes and teams_config come from tracking_config; the warning share from teams_config.
+tracking_config: configs/tracking.yaml
+output: outputs/team_split_video
+# Run folder of scripts/run_tracking.py that holds the dataset below.
+run: outputs/tracking/20261126T142709763661Z
+dataset: sportsaction_val
+sample:
+  clips: 20
+  seed: 0
+# Sheet frames: the frames with track boxes nearest to these fractions of the clip (start, middle, end).
+positions: [0.05, 0.5, 0.95]
+sheet:
+  # Box line in pixels per 1000 pixels of the longer image side, at least min_line.
+  line_per_1000: 2.5
+  min_line: 3
+  # Narrower frames are enlarged by a whole factor so shirts stay visible; boxes scale with them.
+  min_width: 1280
+  jpeg_quality: 92
+  # Font scale of the track id above each box.
+  label_scale: 0.55
