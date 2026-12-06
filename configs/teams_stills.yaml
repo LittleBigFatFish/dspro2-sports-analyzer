@@ -1,0 +1,43 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Eye check of the team split per single image on saved detector boxes; these datasets have no team labels.
+# Feature settings and the warning share come from teams_config; report_confidence from scoring_config.
+teams_config: configs/teams.yaml
+scoring_config: configs/scoring.yaml
+output: outputs/team_split_stills
+# Prediction labels that count as person boxes (pretrained COCO models: person; fine-tuned models: player, referee).
+person_labels: [person, player, goalkeeper, referee]
+# Images with fewer person boxes are counted but not split.
+min_boxes: 6
+sample:
+  images: 20
+  seed: 0
+sheet:
+  # Box line in pixels per 1000 pixels of the longer image side, at least min_line.
+  line_per_1000: 2.5
+  min_line: 3
+  # Narrower images are enlarged by a whole factor so shirts stay visible; boxes scale with them.
+  min_width: 1280
+  jpeg_quality: 92
+# Each entry names a run folder of scripts/run_model_comparison.py; its manifest gives the image root.
+# yolo26n.pt at 1280 px, default variant (with NMS), as in the scoring reports.
+datasets:
+  football:
+    title: Football Image Dataset
+    run: outputs/comparison/20261103T113028403814Z
+    source:
+      name: Football Image Dataset
+      repository: https://github.com/skaczylo/Football-Image-Dataset
+      revision: 264212872f1bfa6a9a3413f298793474da741aec
+      licence: CC BY 4.0 (LICENSE file of the dataset)
+      citation: 'skaczylo, "Football Image Dataset: YOLO-annotated ball, player and referee detection", 2026, https://github.com/skaczylo/football-image-dataset'
+    source_files: [data/raw/Football-Image-Dataset/LICENSE, data/raw/Football-Image-Dataset/README.md]
+  soccana_train_fullframes:
+    title: Soccana train full frames
+    run: outputs/comparison/20261103T115013467149Z
+    source_json: data/raw/soccana_v1.source.json
+  sportsaction_val_1fps:
+    title: MultiSports football val 1 fps
+    run: outputs/comparison/20261103T185542551042Z
+    source_json: data/raw/sportsaction.source.json
+    # Val comes from the trainval archive.
+    split: trainval
