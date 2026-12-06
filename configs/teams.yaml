@@ -1,0 +1,64 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Team split from shirt colour on annotated boxes; no training. All settings were chosen on SoccerNet Tracking train.
+output: outputs/team_split
+# Every n-th frame from frame 1; 25 = 1 fps.
+frame_step: 25
+# A smaller group under this share of the player tracks is usually not the two teams.
+warning_share: 0.2
+feature:
+  # Shirt region as fractions of the player box: top and bottom of its height, left and right of its width.
+  top: 0.15
+  bottom: 0.5
+  left: 0.25
+  right: 0.75
+  hue_bins: 16
+  # OpenCV HSV (hue 0-179, saturation and value 0-255); duller or darker pixels go to brightness bins instead.
+  min_saturation: 60
+  min_value: 50
+  value_bins: 4
+  # Pixels left after the grass mask; fewer gives no feature for that box.
+  min_pixels: 20
+  # Pixels within hue_window of the frame's dominant hue and at least this saturated are grass; null turns it off.
+  grass:
+    saturation: 60
+    hue_window: 4
+    # The dominant hue is read from the frame shrunk by this factor.
+    scale: 4
+# Tracks that belong to neither team (goalkeepers, referees, staff), found from shirt colour alone.
+outliers:
+  # L1 distance (0-2) from a track's histogram to the nearer group mean; farther tracks are left out, then refit.
+  limit: 0.7
+  rounds: 10
+# Team of a left-out track from its position in the image; tracks failing any test stay without a team.
+keeper:
+  # Frames count only with at least this many split players visible.
+  min_players: 4
+  # Median rank of the track's x among the players, -1 (left of all) to 1 (right of all); a keeper stays at one end.
+  min_side: 0.5
+  # Median box height relative to the players' median height; far linesmen are smaller, staff near the camera larger.
+  height: [0.55, 1.1]
+  # Two left-out tracks seen together whose features are closer than this share a kit, so they are referees.
+  shared_kit: 0.5
+datasets:
+  sn_tracking_train:
+    title: SoccerNet Tracking train
+    format: tracking
+    path: data/raw/sn_tracking_2023/train
+    source_json: data/raw/sn_tracking_2023.source.json
+    split: train
+    use: tuning
+  sn_tracking_test:
+    title: SoccerNet Tracking test
+    format: tracking
+    path: data/raw/sn_tracking_2023/test
+    source_json: data/raw/sn_tracking_2023.source.json
+    split: test
+    use: report
+  # GSR train and test repeat the tracking games, so only valid is used.
+  sn_gsr_valid:
+    title: SoccerNet GSR valid
+    format: gsr
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
