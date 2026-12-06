@@ -1,0 +1,51 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Report predictions of the fine-tuned models; pretrained ids match the saved November runs.
+models:
+  models/yolov8n.pt: models/yolov8n.pt
+  models/yolo12n.pt: models/yolo12n.pt
+  models/yolo26n.pt: models/yolo26n.pt
+  football_only: outputs/training/20261121T230242247023Z/weights/best.pt
+  combined_no_soccana: outputs/training/20261121T231102301370Z/weights/best.pt
+  combined: outputs/training/20261122T001834433305Z/weights/best.pt
+image_sizes: [640, 1280]
+# Low threshold keeps the full ranking for AP; scoring reads the saved predictions.
+confidence: 0.001
+device: 0
+# No nms key: the default head, as in the November runs.
+inference: {half: false, max_det: 300, iou: 0.7}
+output: outputs/comparison
+datasets:
+  # Val only; Football train trains the fine-tuned models.
+  football:
+    root: data/raw/Football-Image-Dataset
+    splits: [val]
+    audit_run: outputs/dataset_preparation/20261022T191930876487Z
+  soccernet_test_1fps:
+    root: data/processed/soccernet/test_1fps
+    splits: [test]
+    audit_run: outputs/dataset_preparation/20261103T113334952545Z
+  gsr_valid_1fps:
+    root: data/processed/gsr/valid_1fps
+    splits: [valid]
+    audit_run: outputs/dataset_preparation/20261103T132920299005Z
+  sportsaction_val_1fps:
+    root: data/processed/sportsaction/val_1fps
+    splits: [val]
+    audit_run: outputs/dataset_preparation/20261103T185116295910Z
+  # Same seeded sample as the November runs; combined trains on Soccana train.
+  soccana_train_fullframes:
+    root: data/raw/soccana_v1
+    splits: [train]
+    audit_run: outputs/dataset_preparation/20261103T113452946760Z
+    full_frames_only: true
+    apply_exclusions: true
+    extra_exclusions: [outputs/overlap/20261103T114625435133Z/exclusions.txt]
+    exclude_groups: [v7]
+    max_images: 500
+    seed: 42
+  # Picks best.pt during training, so it is for choosing the model, not for the report.
+  shared_validation:
+    root: data/processed/training/combined
+    provenance: data/processed/training/combined/images.csv
+    splits: [val]
+    audit_run: outputs/dataset_preparation/20261206T151925626492Z

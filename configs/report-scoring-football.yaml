@@ -1,0 +1,80 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Football classes (ball, player, referee) for the fine-tuned models only.
+labels: [ball, player, referee]
+models: [football_only, combined_no_soccana, combined]
+gt_mapping: {ball: ball, player: player, referee: referee}
+pred_mapping: {ball: ball, player: player, referee: referee}
+runs: outputs/comparison
+audit_root: outputs/dataset_preparation
+output: outputs/scoring
+match_iou: 0.5
+report_confidence: 0.25
+ignore_iou: 0.5
+ap_iou: [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
+grid_confidence: [0.1, 0.25, 0.5]
+grid_iou: [0.3, 0.5, 0.75]
+ball_size_edges: [8, 16]
+ball_centre_margin: 4
+min_group_images: 20
+bootstrap:
+  resamples: 1000
+  seed: 0
+  min_clusters: 20
+figure_model: combined
+figure_imgsz: 1280
+datasets:
+  football:
+    title: Football
+    video_game_sources: [PES_21_clip]
+    groups: [[split], [footage], [split, footage]]
+    small_groups: [[split, source]]
+    notes:
+      all: mixed real + video game
+      split=val: mixed real + video game
+      footage=video_game: video game, not real footage
+      split=val|footage=video_game: video game, not real footage
+    figure_groups: [split=val|footage=real, split=val|footage=video_game]
+  soccernet_test_1fps:
+    title: SoccerNet tracking test 1 fps
+    clip_key: source
+    groups: [[game]]
+    small_groups: [[clip]]
+    bootstrap_by: clip
+    figure_groups: []
+  gsr_valid_1fps:
+    title: SoccerNet GSR valid 1 fps
+    clip_key: source
+    groups: [[game]]
+    small_groups: [[clip]]
+    bootstrap_by: clip
+    figure_groups: []
+  sportsaction_val_1fps:
+    title: MultiSports football val 1 fps
+    clip_key: source
+    groups: [[game]]
+    small_groups: [[clip]]
+    bootstrap_by: clip
+    notes:
+      all: only acting players are labelled and there is no ball; use player recall, not AP or precision
+    figure_groups: []
+  soccana_train_fullframes:
+    title: Soccana train full frames
+    groups: []
+    small_groups: [[source]]
+    notes:
+      all: train split, full frames, seeded sample; combined trained on this source, so its numbers here are not fair
+    figure_groups: [all]
+  shared_validation:
+    title: Shared validation
+    clip_key: source
+    groups: [[data_source]]
+    bootstrap_by: clip
+    notes:
+      all: picks best.pt during training; for choosing the model, not a report number
+    figure_groups: [all]
+pools:
+  soccernet_report_games:
+    title: SoccerNet report games
+    members: [soccernet_test_1fps, gsr_valid_1fps]
+    bootstrap_by: clip
+    note: "SoccerNet report games (6 games: tracking test 7/8/11 + GSR valid 2/3/5); never trained or validated on"
