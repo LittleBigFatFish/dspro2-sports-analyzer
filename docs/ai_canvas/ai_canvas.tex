@@ -1,0 +1,114 @@
+\documentclass[11pt, a4paper]{article}
+
+% --- Packages ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\geometry{margin=0.8in, top=0.5in}
+\usepackage[table]{xcolor}
+\usepackage{tabularx}
+\usepackage{titlesec}
+\usepackage{graphicx}
+
+% --- Custom Definitions ---
+\titleformat{\section}{\large\bfseries\color{blue}}{}{0em}{}
+\renewcommand{\arraystretch}{1.4}
+\newcommand{\boxtitle}[1]{\textbf{\small #1}\par\vspace{2pt}}
+\newcommand{\pt}[1]{\textbf{#1}}
+
+\begin{document}
+
+% --- Header with Logo and Title ---
+\begin{minipage}{0.7\textwidth}
+    {\huge \bfseries DSPRO2 AI Project Canvas} \\[0.2cm]
+    {\large Autumn Semester 2026}
+\end{minipage}
+\begin{minipage}{0.25\textwidth}
+    \raggedleft
+    \includegraphics[width=5cm]{template/hslu_logo.png}
+\end{minipage}
+
+\vspace{0.3cm}
+\rule{\textwidth}{1pt}
+
+\section*{Project Information}
+\begin{tabularx}{\textwidth}{l X}
+    \textbf{Project Name:} & Football Analyzer \\
+    \textbf{Team Members:} & Johan Roth and Timo Tran (Group 8) \\
+\end{tabularx}
+
+\section*{Strategic Planning Tool}
+\noindent
+\footnotesize
+\begin{tabularx}{\textwidth}{|X|X|}
+    \hline
+    \boxtitle{Box 1: Problem \& Stakeholders}
+    \pt{User:} football coaches and match analysts at clubs with access to match footage but without professional tracking systems. \par
+    \pt{Decision:} identify relevant match situations and tactical aspects to review and improve in subsequent training sessions. \par
+    \pt{Main outcome:} automatically extract and visualize team possession from football video footage. Pass counting, goal detection and further tactical insights are intended extensions.
+    &
+    \boxtitle{Box 2: Context \& Project Type}
+    This project combines Technology Development and Product Work. \par
+    \pt{Technology Development:} develop and evaluate a computer vision pipeline that combines object detection, player tracking, team differentiation, optical flow and monocular depth estimation to extract meaningful football analytics. \par
+    \pt{Product Work:} deliver a Streamlit-based prototype that allows users to upload football images and, progressively, video footage to visualize detected objects and derived match statistics.
+    \\ \hline
+
+    \boxtitle{Box 3: Describe the Data}
+    \pt{Source:} external only. Six third-party datasets: Football Image Dataset, Soccana V1, SoccerNet Tracking 2023, SoccerNet GSR 2025, MultiSports, SkillCorner Open Data (see data sheet for licences). \par
+    \pt{Formats:} unstructured frames and video (440,231 frames, 2.27 million labelled boxes); structured tracking and events for 20 matches (SkillCorner). \par
+    \pt{Completeness:} no dataset labels goals; team labels only in SoccerNet, GSR and SkillCorner; MultiSports boxes only the acting player. \par
+    \pt{Accuracy:} audited per split and checked by eye. Soccana needed a class remap, squashed frames widened and 221 rotated frames dropped. \par
+    \pt{Timeliness:} matches from 2012 to 2025, every version pinned by revision.
+    &
+    \boxtitle{Box 4: ML Approach}
+    \pt{Supervised Learning:} object detection through transfer learning and fine-tuning of YOLO26n to identify players, balls and referees. \par
+    \pt{Unsupervised Learning:} colour-based clustering of player appearances to distinguish between the two teams within a match. \par
+    \pt{Multi-Object Tracking:} associate detected players across consecutive video frames to maintain consistent track identities. \par
+    \pt{Optical Flow and Monocular Depth Estimation:} investigate player movement and spatial relationships using OpenCV and Ultralytics depth estimation. \par
+    \pt{Rule-Based Analytics:} combine object positions, player tracks, team assignments and temporal information to estimate ball possession, count passes and explore additional tactical metrics.
+    \\ \hline
+\end{tabularx}
+
+% tabularx cannot break across pages, so the grid continues in a second table
+\newpage
+\noindent
+\begin{tabularx}{\textwidth}{|X|X|}
+    \hline
+    \boxtitle{Box 5: ML Pipeline}
+    \pt{Collection:} collect football images, broadcast footage, object annotations, tracking data and match events from six external datasets. \par
+    \pt{Preparation:} harmonize object classes, correct inconsistent annotations, audit data quality and potential overlap between datasets, and establish reproducible training, validation and test splits. \par
+    \pt{Training:} fine-tune YOLO26n on three different training datasets and evaluate the influence of dataset size and composition. Compare YOLOv8n, YOLO12n and YOLO26n under consistent benchmark conditions. \par
+    \pt{Inference and Post-Processing:} detect and track football-related objects, distinguish teams through appearance-based clustering and derive ball possession using temporal rules. Investigate whether optical flow and monocular depth estimation provide additional information for tactical analysis. \par
+    \pt{Evaluation:} evaluate object detection using mAP50, mAP50--95, Precision, Recall and inference speed. Assess derived football statistics quantitatively where reference data is available and through qualitative inspection otherwise. \par
+    \pt{Deployment:} integrate the detection and analytics pipeline into a local Streamlit application that visualizes football footage, team assignments and derived match statistics. \par
+    \pt{Reproducibility:} record dataset versions, model checkpoints, configurations, evaluation metrics, successful and unsuccessful experiments, and observed limitations.
+    &
+    \boxtitle{Box 6: Success Definition}
+    \pt{Technical metric:} mAP50 of the fine-tuned YOLO26n on our shared test split. The ball class is reported separately, since all downstream analytics rely on it. \par
+    \pt{Stakeholder KPI:} manual analysis time is reduced by at least 50\% on selected football sequences, compared to counting passes, possession and goals by hand from the same footage.
+    \\ \hline
+
+    \boxtitle{Box 7: Risks \& Guardrails}
+    \pt{Risk level:} for the stated local educational use, the team has identified no prohibited practice under Article 5 and no high-risk use under Article 6 and Annex III of the EU AI Act. Article 2 scope and intended use are reassessed before any wider deployment. \par
+    \pt{Privacy:} shot-local IDs and jersey appearance are used, without biometric identification. Footage access and retention are restricted and the source licences respected. \par
+    \pt{Human oversight:} a visibly free ball is distinguished from unknown control. The app shows coverage and lets a reviewer inspect ambiguous intervals. \par
+    \pt{Bias:} errors are checked across camera views, ball visibility and kit similarity.
+    &
+    \boxtitle{Box 8: Infrastructure}
+    \pt{Strategy:} on-premises, on Johan's and Timo's existing PCs with an RTX 5070 and an RTX 2080 Super. No cloud is used. \par
+    \pt{Justification:} the model is small and training fits in a few GPU hours, so local hardware is enough and costs nothing. Some datasets prohibit redistribution, which is another reason to train locally: media and model weights stay on our machines.
+    \\ \hline
+
+    \boxtitle{Box 9: Costs \& Timeline}
+    \pt{Costs:} the project relies exclusively on resources already available to Johan and Timo. Computational requirements, including GPU and CPU processing, are covered by our existing infrastructure. All datasets are available free of charge under specific licensing conditions, which permit their use within the scope of DSPRO2. Consequently, the project is not expected to incur any additional financial costs, excluding electricity consumption. \par
+    \pt{Timeline:} the project is scheduled to be completed by the end of the module, with no additional time or extensions planned.
+    &
+    \boxtitle{Box 10: Team \& Next Steps}
+    \pt{ML Engineers:} Timo Tran and Johan Roth both, sharing the workload across data, training, evaluation and visualisation. \par
+    \pt{Individual:} Johan is responsible for the repository, inference, the Streamlit app and depth estimation; Timo handles optical flow. \par
+    \pt{Project Owner and Domain Expert:} shared. We make decisions together, sign off every submission as a pair, and combine our own football knowledge with feedback from our supervisor. \par
+    \pt{Next step:} build the optical flow (Timo) and depth estimation (Johan) modules on top of the detector output, then derive the match analytics together.
+    \\ \hline
+\end{tabularx}
+
+\end{document}
