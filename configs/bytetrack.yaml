@@ -1,0 +1,16 @@
+# ByteTrack settings, pinned here instead of read from the installed package.
+# Values are the defaults of ultralytics 8.4.177 (ultralytics/cfg/trackers/bytetrack.yaml); unchanged so far.
+# ByteTrack: Zhang et al., "ByteTrack: Multi-Object Tracking by Associating Every Detection Box", ECCV 2022.
+tracker_type: bytetrack
+# Detections at or above this score go to the first association stage.
+track_high_thresh: 0.25
+# Detections above this and below track_high_thresh go to the second stage; the detector confidence must not exceed it.
+track_low_thresh: 0.1
+# An unmatched detection at or above this score starts a new track.
+new_track_thresh: 0.25
+# Frames a lost track is kept before it is removed.
+track_buffer: 30
+# Largest association cost (1 - IoU, fused with the score) for a first-stage match.
+match_thresh: 0.8
+# Multiply the IoU by the detection score before the first-stage match.
+fuse_score: True
