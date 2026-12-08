@@ -1,0 +1,163 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Camera movement from sparse optical flow on the background, then player movement without it.
+# Settings are chosen on the tuning datasets only (gsr_train, stills for the synthetic check).
+output: outputs/flow
+camera:
+  # Frames are made grey and resized by this factor before any flow; stored matrices are in full-resolution pixels.
+  scale: 0.5
+  mask:
+    # Player, goalkeeper and referee boxes of both frames grow by this share of their size on each side.
+    grow: 0.1
+    # Left out at the image edge, as a share of the width (left, right) and height (top, bottom).
+    border: 0.02
+  corners:
+    max_corners: 500
+    quality: 0.01
+    min_distance: 8
+    block_size: 3
+  lk:
+    window: 21
+    max_level: 3
+    iterations: 30
+    eps: 0.01
+    # Pixels (resized frame) a point may miss its start by after following it there and back.
+    round_trip: 1.0
+  ransac:
+    # Pixels in the resized frame.
+    threshold: 3.0
+    max_iters: 2000
+    confidence: 0.99
+    refine_iters: 10
+  # A pair is valid with at least this many points kept after the round trip and this inlier share of them.
+  min_points: 30
+  min_inlier_share: 0.25
+  cut:
+    bins: 64
+    # A cut: histogram correlation under min_correlation, or a weak fit (fewer than min_points kept, or inlier
+    # share under inlier_share) with a mean grey difference (0-255) above grey_diff.
+    min_correlation: 0.5
+    inlier_share: 0.25
+    grey_diff: 20
+dense:
+  # DIS flow in the player box minus the camera part; on with --dense.
+  enabled: false
+  preset: medium
+  # Box core in the earlier frame, as shares of the box width and height.
+  core_x: [0.25, 0.75]
+  core_y: [0.2, 0.8]
+  min_pixels: 20
+evaluation:
+  output: outputs/flow_eval
+  # Frame pairs per window; windows do not overlap and start at the first frame.
+  window: 25
+  # Box heights become metres with this fixed height; no pitch calibration.
+  player_height_m: 1.8
+  # Weight of the vertical image movement in the speed; lowest error of 1, 1.5, 2, 2.5, 3, 4 on 12 gsr_train clips.
+  vertical_gain: 3.0
+  # Tuning dataset whose median true speed is the constant baseline for every evaluated dataset.
+  constant_from: gsr_train
+  # Targets are judged on this report dataset alone, with every clip in the run; H's false alarms on false_alarms_on.
+  targets_on: gsr_valid
+  false_alarms_on: gsr_test
+  # 1: pitch +x points to image right; both signs are printed so this can be checked on the tuning set.
+  image_x_sign: 1
+  # Measure C: true speed under this (m/s).
+  standing: 0.5
+  # Share of estimates above this speed (m/s) is reported.
+  too_fast: 12.0
+  # Measure F: a team counts in a window with this many samples that have an estimate.
+  team_min_samples: 5
+  # Measure F: windows where the true team means differ by at least this (m/s).
+  team_gap: 0.5
+  # Measure G: samples with at least this true sideways speed (m/s).
+  direction_speed: 2.0
+  # Own tracks are matched to annotated boxes at this IoU or more.
+  iou: 0.5
+  cuts:
+    # Pairs of the last frame of one clip and the first of another clip of the same dataset.
+    splices: 200
+    seed: 0
+  synthetic:
+    # Largest shift per axis (px), rotation (degrees) and zoom range of the known warp.
+    shift: 20
+    rotation: 0.5
+    zoom: [0.98, 1.02]
+    seed: 0
+    # Still image folders for --synthetic; target I is judged on a report folder only.
+    stills:
+      football_train:
+        path: data/raw/Football-Image-Dataset/images/train
+        use: tuning
+      soccana_train:
+        path: data/raw/soccana_v1/images/train
+        use: tuning
+      football_val:
+        path: data/raw/Football-Image-Dataset/images/val
+        use: report
+datasets:
+  gsr_train:
+    title: SoccerNet GSR train
+    format: gsr
+    path: data/raw/sn_gsr_2025/train
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: train
+    use: tuning
+  gsr_valid:
+    title: SoccerNet GSR valid
+    format: gsr
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+  gsr_test:
+    title: SoccerNet GSR test
+    format: gsr
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
+# Fixed before any run; the evaluation marks each as met, missed or not measured.
+targets:
+  A:
+    measure: Windows with an estimate
+    target: at least 90%
+    min_coverage: 0.9
+  B:
+    measure: Rank correlation of estimated and true speed
+    target: at least 0.60 and at least 0.20 above "no compensation"
+    min_spearman: 0.6
+    min_gain: 0.2
+  C:
+    measure: 'Players standing still (true speed under 0.5 m/s): median estimated speed'
+    target: at most 0.6 m/s
+    max_median: 0.6
+  D:
+    measure: Speed error (RMSE)
+    target: at most 1.25 m/s and at most 0.75 times the constant's error
+    max_rmse: 1.25
+    max_ratio: 0.75
+  E:
+    measure: Dense flow in the box against boxes plus camera
+    target: dense "adds" only if its error is at least 10% lower
+    max_ratio: 0.9
+  F:
+    measure: 'Team mean speed per window: correlation; more active team named right where the true gap is 0.5 m/s or more'
+    target: at least 0.70; at least 70% (chance 50%)
+    min_pearson: 0.7
+    min_share: 0.7
+  G:
+    measure: Left or right direction right where true sideways speed is 2 m/s or more
+    target: at least 90%
+    min_share: 0.9
+  H:
+    measure: 'Cut flag: false alarms on SoccerNet Tracking test; recall on 200 seeded artificial splices; share of real cuts among flagged pairs on MultiSports val by eye'
+    target: at most 3 in 36,701 pairs; at least 95%; at least 90%
+    max_false_alarms: 3
+    # False alarms count only on at least this many pairs, recall only on evaluation.cuts.splices splices.
+    min_pairs: 36701
+    min_recall: 0.95
+    min_precision: 0.9
+  I:
+    measure: Synthetic shift and zoom on stills
+    target: median error at most 0.5 px
+    max_median_px: 0.5
