@@ -1,16 +1,22 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
+import json
 import os
 import unittest
 
 import cv2
 import numpy as np
+import yaml
 
+from scripts import run_tracking
 from sports_analyzer import tracking
-from sports_analyzer.tracking import (better_flip, box_outcome, check_confidence, class_ids, iou, match_boxes,
-                                      new_tracker, read_frames, retrack, track_clip, track_quality, track_rows,
-                                      tracker_settings)
+from sports_analyzer.dataset_preparation import sha256
+from sports_analyzer.tracking import (ball_id, better_flip, box_outcome, check_confidence, class_ids, iou,
+                                      match_boxes, new_tracker, read_frames, retrack, split_ball, track_clip,
+                                      track_quality, track_rows, tracker_settings)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 SETTINGS = dict(tracker_type='bytetrack', track_high_thresh=0.25, track_low_thresh=0.1, new_track_thresh=0.25,
                 track_buffer=30, match_thresh=0.8, fuse_score=True)
@@ -56,8 +62,42 @@ class FakeTracker:
         return np.array([[*(boxes[i, :4] + 1), i + 1, boxes[i, 4], boxes[i, 5], i] for i in keep], np.float32)
 
 
+class BallModel:
+    """Players (1), referees (2) and, on `ball_frames`, two balls (0) in score order; keeps the asked classes only."""
+    def __init__(self, ball_frames=(1, 3, 4, 5)):
+        self.ball_frames, self.calls = ball_frames, []
+
+    def predict(self, source, classes, **kwargs):
+        self.calls.append(list(classes))
+        results = []
+        for image in source:
+            f = int(image[0, 0, 0])
+            rows = [[10 + f, 10, 20 + f, 40, 0.9, 1], [30, 30, 32, 32, 0.8, 0], [50, 5, 60, 30, 0.6, 2],
+                    [70 + f, 40, 72 + f, 42, 0.3, 0], [80, 5, 90, 30, 0.15, 1]]
+            rows = [r for r in rows if r[5] in classes and (r[5] != 0 or f in self.ball_frames)]
+            results.append(mock.Mock(boxes=mock.Mock(data=Array(np.array(rows, np.float32).reshape(-1, 6)))))
+        return results
+
+
+class RecordingTracker(FakeTracker):
+    """FakeTracker that keeps a copy of every input."""
+    def __init__(self):
+        super().__init__()
+        self.inputs = []
+
+    def update(self, boxes, image):
+        self.inputs.append(boxes.copy())
+        return super().update(boxes, image)
+
+
 def frames(n):
     return [(f, np.full((48, 64, 3), f, np.uint8)) for f in range(1, n + 1)]
+
+
+def tracked(model, ball, n=5):
+    tracker = RecordingTracker()
+    with mock.patch.object(tracking, 'as_results', lambda boxes, shape: boxes):
+        return (*track_clip(model, iter(frames(n)), DETECTOR, [1, 2], tracker, ball), tracker.inputs)
 
 
 class TrackingTest(unittest.TestCase):
@@ -110,7 +150,7 @@ class TrackingTest(unittest.TestCase):
     def test_track_clip_with_fake_model(self):
         model, tracker = FakeModel(), FakeTracker()
         with mock.patch.object(tracking, 'as_results', lambda boxes, shape: boxes):
-            tracks, detections = track_clip(model, iter(frames(5)), DETECTOR, [0], tracker)
+            tracks, detections, _ = track_clip(model, iter(frames(5)), DETECTOR, [0], tracker)
         self.assertEqual(tracker.resets, 1)
         self.assertEqual([n for n, _ in model.calls], [2, 2, 1])
         self.assertEqual(model.calls[0][1]['conf'], 0.1)
@@ -126,10 +166,58 @@ class TrackingTest(unittest.TestCase):
     def test_retrack_repeats_tracks(self):
         tracker = FakeTracker()
         with mock.patch.object(tracking, 'as_results', lambda boxes, shape: boxes):
-            tracks, detections = track_clip(FakeModel(), frames(4), DETECTOR, [0], tracker)
+            tracks, detections, _ = track_clip(FakeModel(), frames(4), DETECTOR, [0], tracker)
             again = retrack(detections, range(1, 5), (48, 64), tracker)
         np.testing.assert_array_equal(again, tracks)
         self.assertEqual(tracker.resets, 2)
+
+    def test_ball_id(self):
+        names = {0: 'ball', 1: 'player', 2: 'referee'}
+        self.assertEqual(ball_id(names, 'ball', ['player', 'referee']), 0)
+        self.assertIsNone(ball_id(names, None, ['player', 'referee']))
+        with self.assertRaisesRegex(ValueError, r"no class \['ball'\]"):
+            ball_id({0: 'person', 32: 'sports ball'}, 'ball', ['person'])
+        with self.assertRaisesRegex(ValueError, 'also a tracked class'):
+            ball_id(names, 'ball', ['ball', 'player'])
+
+    def test_split_ball_keeps_order(self):
+        boxes = np.array([[0, 0, 1, 1, 0.9, 1], [2, 2, 3, 3, 0.8, 0], [4, 4, 5, 5, 0.6, 2], [6, 6, 7, 7, 0.3, 0]],
+                         np.float32)
+        kept, balls = split_ball(boxes, 0)
+        np.testing.assert_array_equal(kept, boxes[[0, 2]])
+        np.testing.assert_array_equal(balls, boxes[[1, 3]])
+        kept, balls = split_ball(boxes, None)
+        self.assertIs(kept, boxes)
+        self.assertEqual((balls.shape, balls.dtype), ((0, 6), np.float32))
+        kept, balls = split_ball(boxes[[0, 2]], 0)
+        self.assertEqual((kept.shape, balls.shape), ((2, 6), (0, 6)))
+        self.assertEqual(split_ball(np.empty((0, 6), np.float32), 0)[1].shape, (0, 6))
+
+    def test_ball_boxes_leave_tracker_input_unchanged(self):
+        with_ball, without = BallModel(), BallModel()
+        tracks, detections, balls, inputs = tracked(with_ball, 0)
+        old_tracks, old_detections, no_balls, old_inputs = tracked(without, None)
+        # one predict call per batch, the ball class asked for in the same call
+        self.assertEqual(with_ball.calls, [[1, 2, 0]] * 3)
+        self.assertEqual(without.calls, [[1, 2]] * 3)
+        self.assertEqual(len(inputs), 5)
+        for new, old in zip(inputs, old_inputs, strict=True):
+            self.assertEqual(new.tobytes(), old.tobytes())
+            self.assertNotIn(0, new[:, 5])
+        self.assertEqual(tracks.tobytes(), old_tracks.tobytes())
+        self.assertEqual(detections.tobytes(), old_detections.tobytes())
+        self.assertEqual(detections.shape, (15, 7))
+        # two balls on every frame but frame 2
+        self.assertEqual(balls.shape, (8, 6))
+        self.assertEqual(balls.dtype, np.float32)
+        self.assertEqual(balls[:, 0].tolist(), [1, 1, 3, 3, 4, 4, 5, 5])
+        np.testing.assert_allclose(balls[:2], [[1, 30, 30, 32, 32, 0.8], [1, 71, 40, 73, 42, 0.3]], rtol=1e-6)
+        self.assertEqual((no_balls.shape, no_balls.dtype), ((0, 6), np.float32))
+
+    def test_clip_without_ball_boxes(self):
+        _, detections, balls, _ = tracked(BallModel(ball_frames=()), 0, n=3)
+        self.assertEqual(balls.shape, (0, 6))
+        self.assertEqual(detections.shape, (9, 7))
 
     def test_iou(self):
         overlap = iou([(0, 0, 10, 10)], [(0, 0, 10, 10), (5, 0, 15, 10), (20, 20, 30, 30)])
@@ -176,6 +264,90 @@ class TrackingTest(unittest.TestCase):
         self.assertEqual(better_flip([(0, 1), (1, 2), (1, 2)], assignment), 0)
         self.assertEqual(better_flip([(1, 1), (0, 2), (0, 2), (1, 2)], assignment), 1)
         self.assertEqual(better_flip([], assignment), 0)
+
+
+class RunTrackingTest(unittest.TestCase):
+    def test_checked_weights_in_either_manifest(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            weights = root / 'run/weights/best.pt'
+            weights.parent.mkdir(parents=True)
+            weights.write_bytes(b'weights')
+            digest = sha256(weights)
+            run, listing = root / 'run/manifest.json', root / 'MANIFEST.json'
+            write = lambda path, files: path.write_text(json.dumps(dict(files=files)), encoding='utf-8')
+            write(run, {'weights/best.pt': digest, 'weights/last.pt': '0' * 64})
+            write(listing, [dict(file='best.pt', sha256=digest)])
+            self.assertEqual(run_tracking.checked_weights(weights, run), digest)
+            self.assertEqual(run_tracking.checked_weights(weights, listing), digest)
+            # a training run lists paths from its folder, not file names
+            write(run, {'best.pt': digest})
+            with self.assertRaisesRegex(ValueError, r'does not match .*manifest\.json \(None\)'):
+                run_tracking.checked_weights(weights, run)
+            write(run, {'weights/best.pt': '0' * 64})
+            with self.assertRaisesRegex(ValueError, r'manifest\.json \(0+\)'):
+                run_tracking.checked_weights(weights, run)
+            write(listing, [dict(file='last.pt', sha256=digest)])
+            with self.assertRaisesRegex(ValueError, r'MANIFEST\.json \(None\)'):
+                run_tracking.checked_weights(weights, listing)
+            write(listing, [dict(file='best.pt', sha256='0' * 64)])
+            with self.assertRaisesRegex(ValueError, r'MANIFEST\.json \(0+\)'):
+                run_tracking.checked_weights(weights, listing)
+            # the same file outside the run folder is not the listed one
+            outside = root / 'weights/best.pt'
+            outside.parent.mkdir()
+            outside.write_bytes(b'weights')
+            write(run, {'weights/best.pt': digest})
+            with self.assertRaisesRegex(ValueError, r'manifest\.json \(None\)'):
+                run_tracking.checked_weights(outside, run)
+
+    def test_repo_config(self):
+        config = yaml.safe_load((ROOT / 'configs/tracking.yaml').read_text(encoding='utf-8'))
+        self.assertEqual(config['track_classes'], ['player', 'referee'])
+        self.assertEqual(config['ball_class'], 'ball')
+        self.assertTrue(set(config['scoring']['split_classes']) <= set(config['track_classes']))
+        self.assertEqual(Path(config['weights']).relative_to(Path(config['weights_manifest']).parent).as_posix(),
+                         'weights/best.pt')
+
+    def run_job(self, run, job, target, ball):
+        with mock.patch.object(tracking, 'as_results', lambda boxes, shape: boxes):
+            return run(BallModel(), RecordingTracker(), DETECTOR, [1, 2], ball, job, target)
+
+    def check_npz(self, path, balls, shape):
+        with np.load(path) as data:
+            self.assertEqual(sorted(data.files), ['balls', 'detections', 'shape', 'tracks'])
+            self.assertEqual((data['tracks'].shape[1], data['detections'].shape[1]), (8, 7))
+            self.assertEqual(data['balls'].shape, (balls, 6))
+            self.assertEqual(data['shape'].tolist(), shape)
+
+    def test_run_clip_writes_balls(self):
+        clip = lambda form, clip_dir: ('7', [(f, Path(f'{f:06d}.jpg')) for f in range(1, 6)], (48, 64))
+        with TemporaryDirectory() as folder, mock.patch.object(run_tracking, 'clip_frames', clip), \
+                mock.patch.object(run_tracking, 'read_frames', lambda items: iter(frames(len(items)))):
+            target = Path(folder)
+            record, skipped = self.run_job(run_tracking.run_clip, ('sn', 'tracking', Path('SNMOT-001')), target, 0)
+            self.assertFalse(skipped)
+            self.assertEqual((record['balls'], record['detections'], record['frames']), (8, 15, 5))
+            self.check_npz(target / 'sn/SNMOT-001.npz', 8, [48, 64])
+            self.assertEqual(json.loads((target / 'sn/SNMOT-001.json').read_text(encoding='utf-8')), record)
+            self.assertEqual(self.run_job(run_tracking.run_clip, ('sn', 'tracking', Path('SNMOT-001')), target, 0),
+                             (record, True))
+            record, _ = self.run_job(run_tracking.run_clip, ('sn', 'tracking', Path('SNMOT-002')), target, None)
+            self.assertEqual((record['balls'], record['detections']), (0, 15))
+            self.check_npz(target / 'sn/SNMOT-002.npz', 0, [48, 64])
+
+    def test_run_video_writes_balls(self):
+        with TemporaryDirectory() as folder, \
+                mock.patch.object(run_tracking, 'read_video', lambda path: iter(frames(3))):
+            root = Path(folder)
+            video = root / 'videos/football/v_abc_c001.mp4'
+            video.parent.mkdir(parents=True)
+            video.write_bytes(b'video')
+            (root / 'out').mkdir()
+            record, skipped = self.run_job(run_tracking.run_video, ('mv', 'video', video, 3), root / 'out', 0)
+            self.assertEqual((skipped, record['game'], record['frames'], record['balls']), (False, 'v_abc', 3, 4))
+            self.assertEqual(record['video_sha256'], sha256(video))
+            self.check_npz(root / 'out/mv/v_abc_c001.npz', 4, [48, 64])
 
 
 if __name__ == '__main__':

@@ -4,7 +4,7 @@
 tracking_config: configs/tracking.yaml
 output: outputs/team_split_video
 # Run folder of scripts/run_tracking.py that holds the dataset below.
-run: outputs/tracking/20261126T142709763661Z
+run: outputs/tracking/20261206T224301850337Z
 dataset: sportsaction_val
 sample:
   clips: 20

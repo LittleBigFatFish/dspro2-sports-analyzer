@@ -16,6 +16,7 @@ import yaml
 
 TRACK_COLUMNS = ('frame', 'track', 'cls', 'x1', 'y1', 'x2', 'y2', 'score')
 DETECTION_COLUMNS = ('frame', 'cls', 'x1', 'y1', 'x2', 'y2', 'score')
+BALL_COLUMNS = ('frame', 'x1', 'y1', 'x2', 'y2', 'score')
 TRACKER_KEYS = ('tracker_type', 'track_high_thresh', 'track_low_thresh', 'new_track_thresh', 'track_buffer',
                 'match_thresh', 'fuse_score')
 
@@ -58,6 +59,15 @@ def class_ids(names, wanted):
     if missing:
         raise ValueError(f'Model has no class {missing}; it has {sorted(ids)}')
     return [ids[n] for n in wanted]
+
+
+def ball_id(names, ball_class, tracked):
+    """Model class id of the ball, None without a ball class; the ball must not be one of the tracked classes."""
+    if ball_class is None:
+        return None
+    if ball_class in tracked:
+        raise ValueError(f'Ball class {ball_class} is also a tracked class {tracked}')
+    return class_ids(names, [ball_class])[0]
 
 
 def check_confidence(confidence, settings):
@@ -132,19 +142,31 @@ def stack(parts, width):
     return np.concatenate(parts).astype(np.float32) if parts else np.empty((0, width), np.float32)
 
 
-def track_clip(model, frames, settings, classes, tracker):
-    """Detector and tracker over (frame, BGR image) pairs of one clip in order; returns (tracks, detections).
+def split_ball(boxes, ball):
+    """Detector rows of the tracked classes and of the ball class, each in the detector's order."""
+    if ball is None:
+        return boxes, np.empty((0, 6), np.float32)
+    is_ball = boxes[:, 5] == ball
+    return boxes[~is_ball], boxes[is_ball]
 
-    Tracks have TRACK_COLUMNS, detections DETECTION_COLUMNS (every detector box passed to the tracker).
+
+def track_clip(model, frames, settings, classes, tracker, ball=None):
+    """Detector and tracker over (frame, BGR image) pairs of one clip in order; returns (tracks, detections, balls).
+
+    Tracks have TRACK_COLUMNS, detections DETECTION_COLUMNS (every detector box passed to the tracker), balls
+    BALL_COLUMNS (boxes of class id `ball` from the same predict call, not tracked; none if `ball` is None).
     """
     tracker.reset()
-    tracks, detections = [], []
+    tracks, detections, balls = [], [], []
+    wanted = classes if ball is None else [*classes, ball]
     for chunk in batched(frames, settings['batch']):
         numbers, images = zip(*chunk)
-        for frame, image, boxes in zip(numbers, images, detect(model, images, settings, classes)):
+        for frame, image, found in zip(numbers, images, detect(model, images, settings, wanted)):
+            boxes, ball_boxes = split_ball(found, ball)
             detections.append(np.column_stack([np.full(len(boxes), frame), boxes[:, 5], boxes[:, :5]]))
+            balls.append(np.column_stack([np.full(len(ball_boxes), frame), ball_boxes[:, :5]]))
             tracks.append(step(tracker, frame, boxes, image.shape[:2]))
-    return stack(tracks, 8), stack(detections, 7)
+    return stack(tracks, 8), stack(detections, 7), stack(balls, 6)
 
 
 def retrack(detections, frames, shape, tracker):

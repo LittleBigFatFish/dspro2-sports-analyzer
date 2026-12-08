@@ -1,18 +1,21 @@
 # Paths are relative to the repository root, not to this YAML file.
 # Detector plus ByteTrack over every frame of the clips with team labels, then the team split on our own tracks.
 output: outputs/tracking
-# Pretrained COCO stand-in until the fine-tuned weights (ball, player, referee) are on this PC.
-weights: models/yolo26n.pt
-weights_manifest: models/MANIFEST.json
-# Classes passed to the tracker; the fine-tuned model would use [player, referee].
-track_classes: [person]
+# Fine-tuned YOLO26n (ball, player, referee) from the training run on the combined set; weights are not in git.
+weights: outputs/training/20261122T001834433305Z/weights/best.pt
+# The run manifest lists the weights with their sha256.
+weights_manifest: outputs/training/20261122T001834433305Z/manifest.json
+# Classes passed to the tracker.
+track_classes: [player, referee]
+# Ball boxes from the same predict call are stored per clip, not tracked; null stores none.
+ball_class: ball
 tracker: configs/bytetrack.yaml
 detector:
   device: 0
   imgsz: 1280
   # Must not exceed track_low_thresh, ByteTrack's second stage needs the low-score boxes; 0.1 is also track()'s default.
   confidence: 0.1
-  # null keeps the model default (YOLO26: NMS-free head).
+  # null is the Ultralytics default: one-to-many head plus NMS, also for YOLO26; false would use the NMS-free head.
   nms: null
   # Frames per predict call; detection does not depend on the tracker, so batching does not change the tracks.
   batch: 8
@@ -38,7 +41,7 @@ scoring:
   # Predicted and annotated boxes of a frame are matched one to one at this IoU or more.
   iou: 0.5
   # Tracks of these classes go into the team split; tracks of other tracked classes (e.g. referee) get no team.
-  split_classes: [person]
+  split_classes: [player]
   # Shirt features from every n-th frame of the clip, from frame 1; chosen on SoccerNet Tracking train.
   feature_step: 25
   # Predicted track length in frames: bins are [1, 25), [25, 125), [125, 375), [375, ...).
