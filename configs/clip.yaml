@@ -34,6 +34,39 @@ drawing:
   # Credit line of the slide: our models and methods; the dataset name comes from the tracking run.
   credit: 'detector: fine-tuned YOLO26n (Ultralytics, AGPL-3.0), ByteTrack; camera movement: OpenCV optical flow; local
     ground map and rules: ours'
+# One clip as a video (scripts/render_clip.py). Display settings chosen by eye on the demo clips, not tuned on anything.
+video:
+  output: outputs/clip_video
+  # Codecs tried in order; the first whose test file reads back is used.
+  fourcc: [avc1, mp4v]
+  # A link (pass, press, mark, closes down) is drawn once it held this long and kept this long after it ends.
+  link_on_s: 0.3
+  link_off_s: 0.3
+  # The ball holder changes once the new holder (or none) held this long.
+  holder_change_s: 0.2
+  # Movement arrows: mean velocity over this window.
+  smooth_s: 0.2
+  # Counts in the panel are renewed this often.
+  panel_refresh_s: 0.5
+  # Map: one scale for the clip, at which the players of this share of the frames fit around the median player, plus
+  # a margin in metres; the centre is the median player averaged over this window, within one camera shot.
+  map_share: 0.9
+  map_margin_m: 3.0
+  centre_s: 1.0
+  # Layout in pixels: picture over the legend and the panel on the left share of the width (the picture takes at most
+  # picture_share of the column height), the map on the right.
+  width: 1920
+  height: 1080
+  margin: 16
+  left: 0.6
+  picture_share: 0.66
+  title_size: 30
+  tag_size: 18
+  legend_size: 20
+  map_text: 20
+  panel_size: 26
+  # Short names of the movement states in the panel.
+  states: {standing_walking: walking, jogging: jogging, running: running, high_speed: high speed, sprint: sprint}
 evaluation:
   output: outputs/clip_eval
   # One row per annotated track and one-second window: camera-compensated feet displacement rx, ry (pixels).

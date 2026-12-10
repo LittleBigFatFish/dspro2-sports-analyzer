@@ -240,9 +240,16 @@ def map_view(frame, style, root=Path('.')):
 
 
 def faint_dot(canvas, centre, radius, colour, share):
-    layer = canvas.copy()
-    cv2.circle(layer, centre, radius, colour, -1, cv2.LINE_AA)
-    cv2.addWeighted(layer, share, canvas, 1 - share, 0, canvas)
+    """Disc blended into the canvas with opacity `share`, in place; only the square around it is touched."""
+    (x, y), height, width = centre, *canvas.shape[:2]
+    x0, y0 = max(x - radius - 1, 0), max(y - radius - 1, 0)
+    x1, y1 = min(x + radius + 2, width), min(y + radius + 2, height)
+    if x1 <= x0 or y1 <= y0:
+        return
+    part = canvas[y0:y1, x0:x1]
+    layer = part.copy()
+    cv2.circle(layer, (x - x0, y - y0), radius, colour, -1, cv2.LINE_AA)
+    cv2.addWeighted(layer, share, part, 1 - share, 0, part)
 
 
 def edged_arrow(canvas, start, end, colour, line):
@@ -351,3 +358,91 @@ def clip_slide(image, frame, shown, texts, links, style, extra, settings, kinds=
                    (credit, (gap, bottom + gap // 2), fit_size(credit, slide['credit_size'], width - 2 * gap, path),
                     tuple(colours['header']), None)], path)
     return canvas
+
+
+def stable_tags(tracks, roles, first, last):
+    """{track: number} of the tracks with a role boxed in frames first..last, numbered from 1 in the order of their
+    first frame, then from left to right."""
+    rows = tracks[(tracks[:, 0] >= first) & (tracks[:, 0] <= last)]
+    seen = {}
+    for f, t, x in sorted((int(r[0]), int(r[1]), float(r[3])) for r in rows if int(r[1]) in roles):
+        seen.setdefault(t, (f, x))
+    return {t: k for k, t in enumerate(sorted(seen, key=lambda t: (*seen[t], t)), 1)}
+
+
+def retag(frame, numbers):
+    """Copy of a frame whose players carry the tag P<number> of the clip instead of the left to right number."""
+    return dict(frame, players=[dict(p, tag=f'P{numbers[p["id"]]}') for p in frame['players']])
+
+
+def hold(state, present, on, off):
+    """Shown keys after one frame: a key is shown once present for `on` frames in a row and kept until it has been
+    missing for more than `off` frames. `state` {key: [run, missing, shown]} is updated in place."""
+    for key in present:
+        s = state.setdefault(key, [0, 0, False])
+        s[0], s[1] = s[0] + 1, 0
+        s[2] = s[2] or s[0] >= on
+    for key in [k for k in state if k not in present]:
+        s = state[key]
+        s[0], s[1] = 0, s[1] + 1
+        if not s[2] or s[1] > off:
+            del state[key]
+    return {k for k, s in state.items() if s[2]}
+
+
+def hold_one(state, value, frames):
+    """Shown value after one frame: it changes once another value (None included) came `frames` frames in a row.
+    `state` dict(shown, next, run) is updated in place; the first value is shown at once."""
+    if 'shown' not in state:
+        state.update(shown=value, next=value, run=0)
+    elif value == state['shown']:
+        state.update(next=value, run=0)
+    else:
+        state['run'] = state['run'] + 1 if value == state['next'] else 1
+        state['next'] = value
+        if state['run'] >= frames:
+            state.update(shown=value, run=0)
+    return state['shown']
+
+
+def rolling(history, key, value, count):
+    """Mean of the last `count` values of a key, the new value included; None (and a cleared history) for None."""
+    if value is None:
+        history.pop(key, None)
+        return None
+    values = history.setdefault(key, [])
+    values.append(value)
+    del values[:-count]
+    return tuple(float(v) for v in np.mean(values, axis=0))
+
+
+def map_scale(spreads, room, share, margin):
+    """Pixels per metre fixed for a clip: the players of `share` of the frames fit the room (width, height) around
+    their median. `spreads` holds per frame the largest (|dx|, |dy|) of a player from the median player, metres."""
+    spreads = np.asarray(spreads, float).reshape(-1, 2)
+    if not len(spreads):
+        return None
+    reach = np.quantile(spreads, share, axis=0) + margin
+    return float(min(room[0] / 2 / max(reach[0], 1e-6), room[1] / 2 / max(reach[1], 1e-6)))
+
+
+def median_spread(positions):
+    """Median point and the largest (|dx|, |dy|) from it of (N, 2) positions; None without positions."""
+    positions = np.asarray(positions, float).reshape(-1, 2)
+    if not len(positions):
+        return None
+    middle = np.median(positions, axis=0)
+    return tuple(float(v) for v in middle), tuple(float(v) for v in np.abs(positions - middle).max(axis=0))
+
+
+def anchor_centres(medians, shots, half):
+    """Map centre per frame: mean of the median points within `half` frames on both sides in the same shot.
+
+    medians holds a point or None per frame, shots a shot number per frame (a camera cut starts a new one).
+    """
+    out = []
+    for i, shot in enumerate(shots):
+        near = [medians[j] for j in range(max(0, i - half), min(len(medians), i + half + 1))
+                if shots[j] == shot and medians[j] is not None]
+        out.append(tuple(float(v) for v in np.mean(near, axis=0)) if near else None)
+    return out
