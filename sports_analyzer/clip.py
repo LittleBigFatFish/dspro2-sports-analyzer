@@ -1,0 +1,273 @@
+"""One moment of a clip to the shared frame from stored runs: no model runs here.
+
+A tracking run (scripts/run_tracking.py) gives the boxes, track ids and ball boxes of the frame; the team of each track
+comes from the shirt colour of its boxes over the clip (as in scripts/check_team_split_video.py). The local ground map
+of that frame places the feet points. A flow run over the same tracks (scripts/run_flow.py --source tracks) gives the
+camera movement per frame pair; the feet displacement of a track over the second before the frame, without the camera,
+becomes its velocity on the map through movement.ground_velocity. Players keep their track id as id; the tag P1, P2,
+... numbers them from left to right in the frame.
+"""
+from collections import Counter
+from pathlib import Path
+import math
+
+import cv2
+import numpy as np
+import yaml
+
+from . import flow, ground
+from .movement import BANDS, band_name, next_positions, speed_of
+from .teams import frame_positions, grass_hue, mark_outliers, outsider_teams, shirt_feature, track_features
+
+TEAMS = ('left', 'right')
+
+
+def read_yaml(path):
+    return yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
+
+
+def load_settings(config, root):
+    """Frame settings of the clip mode from a configs/clip.yaml dict and the configs it names, under `root`."""
+    root = Path(root)
+    moves = read_yaml(root / config['movement_config'])
+    return dict(ground=ground.settings_from(read_yaml(root / config['ground_config'])), min_people=config['min_people'],
+                window_s=config['window_s'], roles=config['roles'],
+                ball_confidence=read_yaml(root / config['scoring_config'])['report_confidence'],
+                limits=moves['bands']['limits_kmh'], names=moves['bands']['names'],
+                horizon=moves['next']['horizon_s'], radius=moves['next']['pressure_radius_m'])
+
+
+def feet(xyxy):
+    x1, _, x2, y2 = xyxy
+    return (x1 + x2) / 2, y2
+
+
+def placed(fit, point):
+    """Map metres of an image point, None without a fit or for a point the map cannot place."""
+    if fit is None:
+        return None
+    x, y = ground.to_ground(fit, point)
+    return (float(x), float(y)) if math.isfinite(x) and math.isfinite(y) else None
+
+
+def window_length(window_s, fps):
+    """Frame pairs of the window and its length in seconds."""
+    length = max(1, round(window_s * fps))
+    return length, length / fps
+
+
+def track_roles(tracks, names, roles):
+    """{track: role} from the most frequent class of each track; classes not in `roles` are left out."""
+    ids, out = tracks[:, 1].astype(int), {}
+    for t in np.unique(ids).tolist():
+        name = names[str(Counter(tracks[ids == t, 2].astype(int).tolist()).most_common(1)[0][0])]
+        if name in roles:
+            out[t] = roles[name]
+    return out
+
+
+def feature_frames(tracks, step):
+    """Frames with track boxes whose shirt features are read: every `step`-th frame from frame 1."""
+    return {int(f) for f in np.unique(tracks[:, 0]) if (int(f) - 1) % step == 0}
+
+
+def clip_teams(tracks, split, images, step, teams_config):
+    """{track: 'left' or 'right'} of the split tracks from shirt colour every `step`-th frame of decoded `images`.
+
+    Groups as in scripts/check_team_split_video.py (outliers left out, keeper rule); the group whose boxes stand
+    further left over the clip is 'left'. Tracks without a group are left out.
+    """
+    feature, samples, boxes = teams_config['feature'], [], []
+    for frame in sorted(feature_frames(tracks, step)):
+        rows = [r for r in tracks[tracks[:, 0] == frame].tolist() if int(r[1]) in split]
+        if not rows:
+            continue
+        image = images[frame]
+        grass = grass_hue(image, feature) if feature.get('grass') else None
+        for row in rows:
+            samples.append((int(row[1]), shirt_feature(image, tuple(row[3:7]), feature, grass)))
+            boxes.append((frame, int(row[1]), tuple(row[3:7])))
+    features = track_features(samples)
+    if len(features) < 2:
+        return {}
+    assignment, marked = mark_outliers(features, teams_config['outliers']['limit'], teams_config['outliers']['rounds'])
+    outsiders = outsider_teams(features, assignment, marked, frame_positions(boxes), teams_config['keeper'])
+    groups = {**assignment, **{t: g for t, g in outsiders.items() if g is not None}}
+    if len(set(groups.values())) < 2:
+        return {}
+    ids = tracks[:, 1].astype(int)
+    xs = {g: np.mean([(r[3] + r[5]) / 2 for t, k in groups.items() if k == g for r in tracks[ids == t]])
+          for g in (0, 1)}
+    names = dict(zip(sorted(xs, key=xs.get), TEAMS))
+    return {t: names[g] for t, g in groups.items()}
+
+
+def best_ball(balls, frame, confidence):
+    """xyxy of the highest scoring ball box of the frame at `confidence` or more, None without one."""
+    rows = balls[(balls[:, 0] == frame) & (balls[:, 5] >= confidence)]
+    return tuple(float(v) for v in rows[rows[:, 5].argmax(), 1:5]) if len(rows) else None
+
+
+def window_state(camera, start, end):
+    """Why the camera rows of the window start..end cannot be used, None when every pair is there, valid, no cut."""
+    rows = flow.by_frame(camera)
+    pairs = [rows.get(f) for f in range(start + 1, end + 1)]
+    cut, valid = flow.CAMERA_COLUMNS.index('cut'), flow.CAMERA_COLUMNS.index('valid')
+    if any(r is None for r in pairs):
+        return 'the second before is not in the clip' if start < min(rows, default=1) - 1 else 'no flow for the window'
+    if any(r[cut] for r in pairs):
+        return 'camera cut inside the second before'
+    if not all(r[valid] for r in pairs):
+        return 'camera movement not found inside the second before'
+    return None
+
+
+def displacements(camera, motion, tracks, end, length):
+    """{track: (dx, dy)} feet displacement without the camera over the `length` pairs up to frame `end`, in the
+    pixels of frame `end`, for each track boxed in every frame of the window; and why the window is not usable or None.
+    """
+    start = end - length
+    reason = window_state(camera, start, end)
+    if reason:
+        return {}, reason
+    seen = Counter(int(t) for f, t in np.asarray(motion)[:, :2].tolist() if start < f <= end)
+    matrix = flow.window_matrix(flow.by_frame(camera), start, end)
+    before = {int(r[1]): r[3:7] for r in tracks[tracks[:, 0] == start]}
+    after = {int(r[1]): r[3:7] for r in tracks[tracks[:, 0] == end]}
+    out = {}
+    for t in sorted(set(before) & set(after)):
+        if seen[t] == length:
+            out[t] = tuple(float(v) for v in flow.displacement(feet(before[t]), feet(after[t]), matrix)[0])
+    return out, None
+
+
+def velocity_on_map(fit, point, moved, seconds):
+    """m/s on the map of a feet point that moved by `moved` pixels over `seconds` and ends at `point`, or None."""
+    if fit is None or moved is None:
+        return None
+    start = (point[0] - moved[0], point[1] - moved[1])
+    found = ground.to_ground(fit, start), ground.to_ground(fit, point)
+    v = [(b - a) / seconds for a, b in zip(*found)]
+    return tuple(float(x) for x in v) if all(map(math.isfinite, v)) else None
+
+
+def build_frame(number, people, ball_box, shape, settings, moved, seconds, notes=()):
+    """Shared frame of one moment from people dict(id, team, role, box), the ball box or None, (height, width) and the
+    feet displacements {id: (dx, dy)} over the `seconds` before; settings hold ground (fit_frame) and min_people.
+    """
+    people = sorted(people, key=lambda p: (p['box'][0], p['box'][1]))
+    fit = ground.fit_frame([p['box'] for p in people], shape, settings['ground']) if people else None
+    players = []
+    for k, p in enumerate(people, 1):
+        point = feet(p['box'])
+        position = placed(fit, point)
+        velocity = velocity_on_map(fit, point, moved.get(p['id']), seconds) if position else None
+        players.append(dict(id=p['id'], tag=f'P{k}', team=p['team'], role=p['role'], position=position,
+                            velocity=velocity, box=tuple(float(v) for v in p['box'])))
+    notes = list(notes)
+    if len(people) < settings['min_people']:
+        notes.append(f'fewer than {settings["min_people"]} people ({len(people)})')
+    if not any(p['team'] in TEAMS for p in players):
+        notes.append('no team split')
+    if ball_box is None:
+        notes.append('no ball')
+    if fit is None:
+        notes.append('ground map not usable')
+    lost = [p['tag'] for p in players if p['position'] is not None and p['velocity'] is None]
+    if lost and fit is not None and moved:
+        notes.append(f'no movement for {" ".join(lost)} (not tracked through the second before)')
+    return dict(frame=number, ball=placed(fit, feet(ball_box)) if ball_box else None, players=players,
+                ball_box=ball_box, ground_map=fit is not None, ground_mode=fit['mode'] if fit else None,
+                seconds=seconds, notes=notes)
+
+
+def clip_frame(run, camera, motion, number, teams, roles, settings, fps):
+    """Shared frame of frame `number` of a clip from stored arrays: run holds tracks and balls of the tracking run,
+    camera and motion come from the flow run; teams {track: team}, roles {track: role}.
+    """
+    tracks = run['tracks']
+    rows = tracks[tracks[:, 0] == number]
+    people = [dict(id=int(r[1]), team=teams.get(int(r[1])), role=roles[int(r[1])], box=tuple(r[3:7]))
+              for r in rows if int(r[1]) in roles]
+    length, seconds = window_length(settings['window_s'], fps)
+    moved, reason = displacements(camera, motion, tracks, number, length)
+    notes = [f'no movement: {reason}'] if reason else []
+    frame = build_frame(number, people, best_ball(run['balls'], number, settings['ball_confidence']),
+                        tuple(int(v) for v in run['shape']), settings, moved, seconds, notes)
+    return dict(frame, moved={int(k): v for k, v in moved.items()}, window=[number - length, number],
+                shape=[int(v) for v in run['shape']])
+
+
+def states(frame, limits, names=BANDS):
+    """{id: band name or None} of every player."""
+    return {p['id']: band_name(speed_of(p.get('velocity')), limits, names) for p in frame['players']}
+
+
+def drawing_frame(frame, texts, links):
+    """Copy of frame, texts and links with each id replaced by the number of its tag, for the picture drawings."""
+    number = {p['id']: int(p['tag'][1:]) for p in frame['players']}
+    players = [dict(p, id=number[p['id']]) for p in frame['players']]
+    return (dict(frame, players=players), {number[k]: v for k, v in texts.items()},
+            [(number[a], number[b], kind) for a, b, kind in links])
+
+
+def map_view(frame, style):
+    """Pixel of a map point as draw_map of sports_analyzer.picture places it, or None when nothing is placed."""
+    view = style['map']
+    width, height, margin = view['width'], view['height'], view['margin_m']
+    size = max(14, round(max(width, height) * style['text_per_1000'] / 1000))
+    top, bottom, side = int(3 * size), int(4 * size), int(1.5 * size)
+    placed_people = [p for p in frame['players'] if p['position'] is not None]
+    players = [p['position'] for p in placed_people if p['role'] != 'referee']
+    every = (players or [p['position'] for p in placed_people]) + ([frame['ball']] if frame['ball'] else [])
+    if not every:
+        return None
+    xs, ys = [p[0] for p in every], [p[1] for p in every]
+    low, high = (min(xs) - margin, min(ys) - margin), (max(xs) + margin, max(ys) + margin)
+    rooms = (width - 2 * side, height - top - bottom)
+    scale = min(rooms[0] / (high[0] - low[0]), rooms[1] / (high[1] - low[1]))
+    shift = [(room - (high[k] - low[k]) * scale) / 2 for k, room in enumerate(rooms)]
+    return lambda p: (int(side + shift[0] + (p[0] - low[0]) * scale), int(top + shift[1] + (high[1] - p[1]) * scale))
+
+
+def faint_dot(canvas, centre, radius, colour, share):
+    layer = canvas.copy()
+    cv2.circle(layer, centre, radius, colour, -1, cv2.LINE_AA)
+    cv2.addWeighted(layer, share, canvas, 1 - share, 0, canvas)
+
+
+def moving(frame, limits):
+    """Players whose speed is above the first band limit."""
+    return [p for p in frame['players'] if p.get('velocity') is not None and p['position'] is not None
+            and speed_of(p['velocity']) * 3.6 >= limits[0]]
+
+
+def overlay_map(canvas, frame, style, extra, limits, horizon):
+    """Velocity arrow of each moving player to its predicted position after `horizon` seconds, a faint dot there."""
+    to_px = map_view(frame, style)
+    if to_px is None:
+        return canvas
+    line = max(2, round(max(canvas.shape[:2]) * style['line_per_1000'] / 1000))
+    ahead = next_positions(dict(frame, players=moving(frame, limits)), horizon)
+    for p in moving(frame, limits):
+        start, end = to_px(p['position']), to_px(ahead[p['id']])
+        faint_dot(canvas, end, max(6, line * 3), tuple(extra['predicted']), extra['predicted_share'])
+        cv2.arrowedLine(canvas, start, end, tuple(extra['arrow']), line, cv2.LINE_AA,
+                        tipLength=min(0.4, 8 * line / max(math.dist(start, end), 1)))
+    return canvas
+
+
+def overlay_picture(canvas, frame, style, extra, limits):
+    """Arrow from the feet point of each moving player along its image movement of the second before."""
+    width = frame['shape'][1]
+    factor = math.ceil(style['min_width'] / width) if width < style['min_width'] else 1
+    line = max(2, round(max(canvas.shape[:2]) * style['line_per_1000'] / 1000))
+    for p in moving(frame, limits):
+        moved = frame['moved'].get(p['id'])
+        if moved is None:
+            continue
+        x, y = feet(p['box'])
+        start, end = (int(x * factor), int(y * factor)), (int((x + moved[0]) * factor), int((y + moved[1]) * factor))
+        cv2.arrowedLine(canvas, start, end, tuple(extra['arrow']), line, cv2.LINE_AA,
+                        tipLength=min(0.4, 8 * line / max(math.dist(start, end), 1)))
+    return canvas

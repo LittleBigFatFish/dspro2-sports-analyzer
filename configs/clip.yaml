@@ -1,0 +1,64 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Clip mode: one moment of a clip to the shared frame from stored runs (tracking run plus flow run over its tracks),
+# the suggestion per player with movement state and closing down, drawings. No model runs; nothing here is tuned.
+output: outputs/clip
+# Class names of the tracking run, track classes, split classes and the feature step of the team split.
+tracking_config: configs/tracking.yaml
+# Shirt feature, outlier and keeper settings of the team split per track.
+teams_config: configs/teams.yaml
+# Ground map: map block and frozen chosen block, through ground.settings_from; no depth model in the clip mode.
+ground_config: configs/ground.yaml
+# Ball boxes are kept from report_confidence of the scoring config, as for one picture.
+scoring_config: configs/scoring.yaml
+# Band limits, horizon and pressure radius.
+movement_config: configs/movement.yaml
+suggestions_config: configs/suggestions.yaml
+# Drawing style of the picture mode (sports_analyzer.picture drawings).
+picture_config: configs/picture.yaml
+# Track classes of the tracking run to roles; tracks of other classes are left out.
+roles: {player: player, goalkeeper: goalkeeper, referee: referee}
+# The velocity is the camera-compensated feet displacement over this window before the moment (as the flow benchmark).
+window_s: 1.0
+# Frames with fewer person boxes get a note; the frame is still built.
+min_people: 6
+drawing:
+  # BGR: velocity arrow, faint dot at the predicted position one horizon ahead and its opacity.
+  arrow: [0, 230, 255]
+  predicted: [255, 255, 255]
+  predicted_share: 0.35
+  # Link of a closing-down pair, from the one closing down to the target, drawn as an arrow.
+  closes: [0, 140, 255]
+evaluation:
+  output: outputs/clip_eval
+  # One row per annotated track and one-second window: camera-compensated feet displacement rx, ry (pixels).
+  samples_run: outputs/flow_eval/20261208T164627225540Z
+  # Truth view per frame (homography from bbox_pitch_raw to the feet point), as in configs/ground.yaml.
+  truth_from: configs/ground.yaml
+  # Pairs counted: opponents (teams left and right, players and goalkeepers) more than the pressure radius and at most
+  # near_m apart now on the true positions, as in scripts/evaluate_movement.py.
+  near_m: 10.0
+  # Targets are judged on this report dataset alone, with every clip of the samples run.
+  targets_on: gsr_valid
+datasets:
+  gsr_valid:
+    title: SoccerNet GSR valid
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+    # Annotated boxes (every fifth frame, clipped) of the box depth run; the depths are not used.
+    depth_run: outputs/box_depth/20261210T140110459978Z
+  gsr_test:
+    title: SoccerNet GSR test
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
+    depth_run: outputs/box_depth/20261210T140110459978Z
+# Fixed before the report run; judged on targets_on as met, missed or not measured.
+targets:
+  A:
+    measure: Precision of the closing-down list with our velocity (flow through the ground map) for "the pair is within
+      the pressure radius one second later", against the base rate of the counted pairs
+    target: at least twice the base rate
+    min_ratio: 2.0
