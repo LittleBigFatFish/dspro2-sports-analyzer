@@ -349,6 +349,23 @@ class RunTrackingTest(unittest.TestCase):
             self.assertEqual(record['video_sha256'], sha256(video))
             self.check_npz(root / 'out/mv/v_abc_c001.npz', 4, [48, 64])
 
+    def test_local_video_writes_tracks_without_dataset_metadata(self):
+        with TemporaryDirectory() as folder, \
+                mock.patch.object(run_tracking, 'read_video', lambda path: iter(frames(3))), \
+                mock.patch.object(run_tracking.sportsaction, 'source_video') as source_video:
+            root = Path(folder)
+            video = root / 'weekend match.mp4'
+            video.write_bytes(b'video')
+            (root / 'out').mkdir()
+            job = (run_tracking.LOCAL_VIDEO, 'video', video, None)
+            record, skipped = self.run_job(run_tracking.run_video, job, root / 'out', 0)
+            source_video.assert_not_called()
+            self.assertFalse(skipped)
+            self.assertIsNone(record['game'])
+            self.assertIsNone(record['annotated_frames'])
+            self.assertEqual(record['video_sha256'], sha256(video))
+            self.check_npz(root / 'out/local_video/weekend match.npz', 4, [48, 64])
+
 
 if __name__ == '__main__':
     unittest.main()

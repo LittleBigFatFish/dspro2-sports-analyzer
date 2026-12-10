@@ -242,6 +242,7 @@ def main():
     parser = ArgumentParser()
     parser.add_argument('--config', type=Path, default=ROOT / 'configs/teams_video.yaml')
     parser.add_argument('--run', type=Path, help='tracking run folder; default run from the config')
+    parser.add_argument('--dataset', help='tracking source name, e.g. local_video; defaults to the config')
     parser.add_argument('--output', type=Path, help='run folder root; default output from the config')
     parser.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument('--possession-clip', help='Estimate possession for one reviewed single-shot CFR clip by clip id')
@@ -252,7 +253,7 @@ def main():
     tracking = yaml.safe_load(tracking_path.read_text(encoding='utf-8'))
     teams_path = ROOT / tracking['teams_config']
     teams_config = yaml.safe_load(teams_path.read_text(encoding='utf-8'))
-    scoring, threshold, dataset = tracking['scoring'], teams_config['warning_share'], config['dataset']
+    scoring, threshold, dataset = tracking['scoring'], teams_config['warning_share'], args.dataset or config['dataset']
     run = args.run or ROOT / config['run']
     run_manifest = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))
     if not run_manifest.get('complete') or dataset not in run_manifest['sources']:
@@ -262,6 +263,8 @@ def main():
     if len(split_ids) != len(scoring['split_classes']):
         raise ValueError(f'Split classes {scoring["split_classes"]} not all in the model classes {names}')
     records = [c for c in run_manifest['clips'] if c['dataset'] == dataset]
+    if not records or any('video' not in r or 'video_sha256' not in r for r in records):
+        raise ValueError(f'{shown(run)}: {dataset!r} has no usable video records')
     if args.possession_clip:
         records = [r for r in records if r['clip'] == args.possession_clip]
         if len(records) != 1:
@@ -295,7 +298,7 @@ def main():
     write_csv(target / 'clips.csv', rows, CLIP_COLUMNS)
     write_csv(target / 'summary.csv', [summary], SUMMARY_COLUMNS)
     write_csv(target / 'sample.csv', samples, SAMPLE_COLUMNS)
-    manifest = dict(kind='eye check, not accuracy: MultiSports labels only the acting players and has no team labels',
+    manifest = dict(kind='visual review of predicted tracks without team ground truth',
                     settings=dict(dataset=dataset, feature_step=scoring['feature_step'],
                                   split_classes=scoring['split_classes'], split_class_ids=split_ids,
                                   warning_share=threshold, feature=teams_config['feature'],

@@ -31,6 +31,36 @@ python -m unittest tests.test_analytics tests.test_skillcorner tests.test_skillc
 
 ### Reuse or create a tracking run
 
+For a single local clip we use `--video`. This path requires no MultiSports
+dataset or annotation file. After activating the environment, set `VIDEO` to
+the path of a local, approved single-shot CFR clip. Run the following from
+`/home/johan/projects/dspro2-possession`:
+
+```bash
+(
+  set -e
+  : "${VIDEO:?Set VIDEO to the path of the local clip}"
+  test -f "$VIDEO" || { printf 'Video not found: %s\n' "$VIDEO" >&2; exit 1; }
+  python -m pip install -r requirements-video.txt
+  mkdir -p outputs/tracking
+  run_root=$(mktemp -d outputs/tracking/local-review.XXXXXX)
+  python scripts/run_tracking.py --video "$VIDEO" --output "$run_root"
+  run_dir=$(find "$run_root" -mindepth 2 -maxdepth 2 -name manifest.json -printf '%h\n')
+  test -f "$run_dir/manifest.json" || { printf 'Tracking manifest not found\n' >&2; exit 1; }
+  clip_id=$(python -c 'import json,sys; from pathlib import Path; print(json.loads((Path(sys.argv[1]) / "manifest.json").read_text(encoding="utf-8"))["clips"][0]["clip"])' "$run_dir")
+  python scripts/check_team_split_video.py --run "$run_dir" --dataset local_video \
+    --possession-clip "$clip_id" --workers 1
+)
+```
+
+We keep the checkpoint and its original manifest available at the configured
+paths, including when we use a local video. The tracking manifest identifies
+the local clip as a visual review without ground truth. Compare the resulting
+intervals with our separately annotated reference before using the numbers in
+the report.
+
+### Use an existing dataset run
+
 Reuse a completed tracking run in `outputs/tracking/` with ball boxes and the
 original video available. The default review config is for `sportsaction_val`.
 For a different configured video dataset, set `dataset` in a local copy of
