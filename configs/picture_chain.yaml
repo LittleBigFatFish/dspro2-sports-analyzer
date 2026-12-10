@@ -1,0 +1,42 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Chain benchmark of the picture pipeline: detector, team split inside the picture and local ground map run on the
+# image file of GSR frames (as scripts/analyze_picture.py does for an upload), scored against the annotations.
+# Nothing is tuned here: the pipeline and the rules read the frozen blocks of the configs below.
+output: outputs/picture_chain
+# Detector, team split, ground map and depth model settings, loaded as scripts/analyze_picture.py loads them.
+picture_config: configs/picture.yaml
+# Situation rules: the chosen block.
+situation_config: configs/situation.yaml
+# Kinds, holder and best pass option of sports_analyzer.suggestions, when that module exists.
+suggestions_config: configs/suggestions.yaml
+# Every step-th frame from the first one: 1, 26, 51, ...
+step: 25
+# A detected person box matches an annotated one at this IoU or more, one to one, highest IoU first.
+iou: 0.5
+# Our definition: a ball box is at the annotated ball when the box centres are at most this many pixels apart.
+ball_px: 20
+# Pair distances: share of pairs with a relative error of at most this, as in configs/ground.yaml.
+within: 0.2
+datasets:
+  gsr_train:
+    title: SoccerNet GSR train
+    path: data/raw/sn_gsr_2025/train
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: train
+    # Dry run only, to check the script; no setting is chosen from it.
+    use: tuning
+    # The 12 clips of the optical flow tuning (configs/depth_speed.yaml).
+    clips: [SNGS-060, SNGS-061, SNGS-062, SNGS-063, SNGS-097, SNGS-098, SNGS-099, SNGS-100, SNGS-151, SNGS-152,
+            SNGS-153, SNGS-154]
+  gsr_valid:
+    title: SoccerNet GSR valid
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+  gsr_test:
+    title: SoccerNet GSR test
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
