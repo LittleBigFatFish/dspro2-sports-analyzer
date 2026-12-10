@@ -43,14 +43,34 @@ drawing:
     referee: [150, 150, 150]
     ball: [0, 230, 255]
     text: [255, 255, 255]
+    header: [170, 170, 170]
     background: [40, 40, 40]
-  # Link kinds drawn as arrows; other kinds are plain lines.
-  arrows: [pass]
-  # Line colour per link kind; kinds not listed use the default.
+  # Link kinds drawn as arrows; kinds under dashed are thinner dashed lines; others are plain lines.
+  arrows: [pass, press]
+  dashed: [mark]
+  # BGR line colour per link kind, each over an edge of the opposite brightness; kinds not listed use the default.
+  # White, black and pink stay apart from the team colours (blue, red), the grass, the ball (yellow) and each other by
+  # brightness, not only by hue; the line style (arrow, thin dashed) tells them apart too.
   links:
-    nearest: [255, 255, 255]
+    nearest: [200, 200, 200]
+    pass: [255, 255, 255]
+    press: [0, 0, 0]
+    mark: [230, 110, 255]
+    default: [200, 200, 200]
+  # Legend names of the link kinds, in legend order.
+  link_names: {pass: pass, press: press, mark: mark, nearest: nearest opponent}
+  # BGR chip colour per suggestion kind in the table: holder kinds in the ball colour, pass offers white, press and mark
+  # as their lines, the rest grey.
+  chips:
     pass: [0, 230, 255]
-    default: [255, 255, 255]
+    protect: [0, 230, 255]
+    carry_or_pass: [0, 230, 255]
+    show: [255, 255, 255]
+    available: [255, 255, 255]
+    open_lane: [255, 255, 255]
+    press: [0, 0, 0]
+    mark: [230, 110, 255]
+    default: [110, 110, 110]
   map:
     # Size in pixels and the margin around the players, in metres.
     width: 1400
@@ -59,3 +79,15 @@ drawing:
     note: 'Local ground map from this one picture: distances and directions only, no pitch position, no markings.'
   table:
     width: 1600
+  # One 16:9 slide: picture on the left share of the width, map over the table on the right. Text sizes in pixels at
+  # this size; the table takes the largest size of table_size that fits.
+  slide:
+    width: 1920
+    height: 1080
+    margin: 16
+    left: 0.6
+    map_share: 0.45
+    map_text: 18
+    title_size: 34
+    credit_size: 18
+    table_size: [22, 14]

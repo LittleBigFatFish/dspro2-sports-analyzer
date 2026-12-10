@@ -5,9 +5,10 @@ import unittest
 import numpy as np
 import yaml
 
-from sports_analyzer.picture import (bar_length, basic_texts, coverage_row, draw_map, draw_picture, draw_table, ink,
-                                     map_points, nearest_opponent, picture_frame, sort_boxes, split_people, table_rows,
-                                     wrap)
+from sports_analyzer.picture import (ball_holder, bar_length, basic_texts, connect, coverage_row, dashes, draw_map,
+                                     draw_picture, draw_slide, draw_table, ink, link_kinds, map_points,
+                                     nearest_opponent, overlap, picture_frame, place_tags, sort_boxes, split_people,
+                                     table_groups, table_rows, wrap)
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = yaml.safe_load((ROOT / 'configs/picture.yaml').read_text(encoding='utf-8'))
@@ -231,6 +232,94 @@ class DrawingTests(unittest.TestCase):
         self.assertGreater(len(lines), 1)
         self.assertEqual(' '.join(lines), 'one two three four five six')
         self.assertEqual(wrap('', 20, 80, font), [''])
+
+
+class SlideTests(unittest.TestCase):
+    def setUp(self):
+        self.style = CONFIG['drawing']
+        self.image, boxes = scene()
+        self.frame = picture_frame(self.image, boxes, SETTINGS, Ground())
+        self.links = [(1, 2, 'pass'), (6, 1, 'press'), (7, 3, 'mark')]
+        self.kinds = {1: 'carry_or_pass', 2: 'show', 3: 'free', 4: 'free', 5: 'none', 6: 'press', 7: 'mark',
+                      8: 'keep_shape', 9: 'keep_shape'}
+        self.texts = {i: f'text of P{i}' for i in range(1, 10)}
+
+    def has(self, drawn, bgr):
+        return bool((drawn == bgr).all(2).any())
+
+    def test_holder_from_kinds_then_links(self):
+        self.assertEqual(ball_holder(self.links, self.kinds), 1)
+        self.assertEqual(ball_holder([(4, 2, 'mark'), (6, 3, 'press')]), 3)
+        self.assertEqual(ball_holder([(2, 5, 'pass')], {1: 'show'}), 2)
+        self.assertIsNone(ball_holder([(1, 2, 'nearest')]))
+
+    def test_link_kinds_follow_the_legend_order(self):
+        self.assertEqual(link_kinds([(1, 2, 'mark'), (3, 4, 'other'), (5, 6, 'pass'), (1, 3, 'mark')], self.style),
+                         ['pass', 'mark', 'other'])
+
+    def test_link_styles_differ(self):
+        colours = self.style['links']
+        self.assertEqual(len({tuple(colours[k]) for k in ('pass', 'press', 'mark')}), 3)
+        for kind in ('pass', 'press', 'mark'):
+            for team in ('left', 'right', 'ball'):
+                self.assertGreater(sum(abs(a - b) for a, b in zip(colours[kind], self.style['colours'][team])), 150)
+        canvas = np.full((60, 400, 3), GRASS, np.uint8)
+        connect(canvas, (10, 30), (390, 30), 'mark', self.style, 6)
+        row = (canvas[30] == colours['mark']).all(1)
+        self.assertTrue(row.any() and not row[20:380].all())
+        solid = np.full((60, 400, 3), GRASS, np.uint8)
+        connect(solid, (10, 30), (390, 30), 'press', self.style, 6)
+        self.assertTrue((solid[30, 20:300] == colours['press']).all())
+        self.assertGreater((solid != GRASS).any(2).sum(), (canvas != GRASS).any(2).sum())
+        self.assertEqual(dashes((0, 0), (0, 0), 5), [])
+        self.assertEqual(dashes((0, 0), (16, 0), 5), [((0, 0), (5, 0)), ((8, 0), (13, 0))])
+
+    def test_tags_do_not_overlap(self):
+        anchors = [(100, 100, 120, 150), (118, 100, 138, 150), (136, 102, 156, 152), (300, 0, 320, 40)]
+        found = place_tags(anchors, [(40, 20)] * 4, (0, 0, 400, 300), first=2)
+        rects = [r for r, _ in found]
+        for i, a in enumerate(rects):
+            self.assertTrue(0 <= a[0] and 0 <= a[1] and a[2] <= 400 and a[3] <= 300)
+            for b in rects[i + 1:]:
+                self.assertEqual(overlap(a, b), 0)
+        self.assertEqual(found[3][0][1], 42)
+        self.assertEqual(found[2][1], 0)
+
+    def test_groups_put_the_holder_and_its_team_first(self):
+        titles = [(t, [p['id'] for p in ps]) for t, ps in table_groups(self.frame, 7)]
+        self.assertEqual(titles, [('team right, with the ball', [7, 6, 8, 9]), ('team left, without the ball',
+                                                                                [1, 2, 3, 4]), ('referees', [5])])
+        self.assertEqual([t for t, _ in table_groups(self.frame)], ['team left', 'team right', 'referees'])
+
+    def test_holder_is_marked_on_picture_and_map(self):
+        ball = self.style['colours']['ball']
+        plain = draw_picture(self.image, self.frame, [], self.style, ROOT)
+        marked = draw_picture(self.image, self.frame, self.links, self.style, ROOT, holder=1)
+        self.assertGreater((marked[:1200] == ball).all(2).sum(), (plain[:1200] == ball).all(2).sum())
+        for kind in ('pass', 'press', 'mark'):
+            self.assertTrue(self.has(marked, self.style['links'][kind]), kind)
+        self.assertGreater(marked.shape[0], plain.shape[0])
+        drawn = draw_map(self.frame, self.links, self.style, ROOT, holder=1)
+        self.assertTrue(self.has(drawn, ball))
+
+    def test_slide_is_16_9_with_chips_only_with_kinds(self):
+        slide = self.style['slide']
+        drawn = draw_slide(self.image, self.frame, self.texts, self.links, self.style, self.kinds, 'title', 'credit',
+                           ROOT)
+        self.assertEqual(drawn.shape, (slide['height'], slide['width'], 3))
+        self.assertEqual(slide['width'] * 9, slide['height'] * 16)
+        self.assertGreaterEqual(slide['width'], 1920)
+        chip = self.style['chips']['mark']
+        self.assertTrue(self.has(drawn, chip))
+        bare = draw_slide(self.image, self.frame, self.texts, [], self.style, root=ROOT)
+        self.assertFalse(self.has(bare, chip))
+
+    def test_table_counts_rows_that_do_not_fit(self):
+        many = dict(self.frame, players=self.frame['players'] * 6)
+        table = draw_table(many, self.texts, self.style, ROOT, self.kinds, 1, (600, 300))
+        self.assertEqual(table.shape, (300, 600, 3))
+        full = draw_table(self.frame, self.texts, self.style, ROOT, self.kinds, 1)
+        self.assertEqual(full.shape[1], self.style['table']['width'])
 
 
 class ConfigTests(unittest.TestCase):

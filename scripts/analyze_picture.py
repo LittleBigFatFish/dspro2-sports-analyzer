@@ -2,7 +2,10 @@
 local ground map and a table per picture, plus coverage counts; GPU for the detector.
 
 Texts come from sports_analyzer.suggestions.suggest(frame, settings) when that module exists, otherwise from what the
-picture gives alone (team, ball holder, nearest opponent on the map).
+picture gives alone (team, ball holder, nearest opponent on the map). Every picture also gets one 16:9 slide.
+
+--redraw <run folder> rebuilds all drawings of an earlier run from its frame.json files and the pictures (sha256
+checked) into a new run folder, without any model.
 """
 from argparse import ArgumentParser
 from datetime import datetime, timezone
@@ -28,8 +31,8 @@ from scripts.run_tracking import checked_weights, environment, shown
 from sports_analyzer.comparison import build_view, new_run_dir
 from sports_analyzer.dataset_preparation import git_state, sha256
 from sports_analyzer.ground import settings_from
-from sports_analyzer.picture import (basic_texts, coverage_row, detect, draw_map, draw_picture, draw_table,
-                                     picture_frame, table_rows)
+from sports_analyzer.picture import (ball_holder, basic_texts, coverage_row, detect, draw_map, draw_picture,
+                                     draw_slide, draw_table, picture_frame, table_rows)
 
 CODE = ('scripts/analyze_picture.py', 'sports_analyzer/picture.py', 'sports_analyzer/ground.py',
         'sports_analyzer/teams.py', 'sports_analyzer/analytics.py', 'sports_analyzer/inference.py',
@@ -77,10 +80,13 @@ def suggester(config):
 
 
 def texts_for(frame, suggest, settings, radius):
-    """Texts {id: str} and links [(id, id, kind)] from the rules, or from the picture alone without them."""
+    """Texts {id: str}, links [(id, id, kind)] and kinds {id: kind} from the rules, or texts and links from the picture
+    alone without them (kinds None)."""
     result = suggest(frame, settings) if suggest else basic_texts(frame, radius)
     texts = {int(k): str(v) for k, v in result['texts'].items()}
-    return texts, [(int(a), int(b), str(kind)) for a, b, kind in result['links']], 'suggestions' if suggest else 'basic'
+    kinds = {int(k): str(v['kind']) for k, v in result['players'].items()} if 'players' in result else None
+    links = [(int(a), int(b), str(kind)) for a, b, kind in result['links']]
+    return texts, links, kinds, 'suggestions' if suggest else 'basic'
 
 
 def jobs_from(args, config):
@@ -117,6 +123,28 @@ def depth_of(model, image, depth, device):
     return predict(model, [image], dict(imgsz=depth['imgsz']), device)[0][0] if model else None
 
 
+def credit_for(path):
+    """Source credit line of one picture and the models."""
+    picture = CREDIT['football'] if 'Football-Image-Dataset' in Path(path).as_posix() else f'own picture {shown(path)}'
+    return f'Picture: {picture}. Boxes: {CREDIT["detector"]}. Depth: {CREDIT["depth"]}.'
+
+
+def title_for(path, frame, holder):
+    who = f'ball holder P{holder}' if holder is not None else 'no ball holder'
+    return f'{Path(path).stem}: {len(frame["players"])} people, {who}, one suggestion per player'
+
+
+def draw_all(folder, path, image, frame, texts, links, kinds, style):
+    """Picture, map, table, slide and table.csv of one picture into its folder."""
+    holder = ball_holder(links, kinds)
+    save_image(folder / 'picture.jpg', draw_picture(image, frame, links, style, ROOT, holder), style['jpeg_quality'])
+    save_image(folder / 'map.png', draw_map(frame, links, style, ROOT, holder), style['jpeg_quality'])
+    save_image(folder / 'table.png', draw_table(frame, texts, style, ROOT, kinds, holder), style['jpeg_quality'])
+    slide = draw_slide(image, frame, texts, links, style, kinds, title_for(path, frame, holder), credit_for(path), ROOT)
+    save_image(folder / 'slide.png', slide, style['jpeg_quality'])
+    write_csv(folder / 'table.csv', table_rows(frame, texts), ['tag', 'team', 'role', 'text'])
+
+
 def analyze(models, job, settings, detector_settings, suggest, suggest_settings, radius, style, folder):
     """Frame, texts, drawings and table of one picture into its folder; the picture row."""
     group, path, expected = job
@@ -129,18 +157,72 @@ def analyze(models, job, settings, detector_settings, suggest, suggest_settings,
     detector, depth_model, depth, device = models
     boxes = detect(detector, path, detector_settings['imgsz'], settings['confidence'])
     frame = picture_frame(image, boxes, settings, depth=depth_of(depth_model, image, depth, device))
-    texts, links, origin = texts_for(frame, suggest, suggest_settings, radius)
+    texts, links, kinds, origin = texts_for(frame, suggest, suggest_settings, radius)
     folder.mkdir(parents=True)
     record = dict(image=shown(path), image_sha256=digest, shape=list(image.shape[:2]), frame=frame, texts=texts,
-                  links=links, texts_from=origin, boxes=[dict(label=l, xyxy=list(x), score=s) for l, x, s in boxes])
+                  links=links, kinds=kinds, texts_from=origin,
+                  boxes=[dict(label=l, xyxy=list(x), score=s) for l, x, s in boxes])
     (folder / 'frame.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
-    save_image(folder / 'picture.jpg', draw_picture(image, frame, links, style, ROOT), style['jpeg_quality'])
-    save_image(folder / 'map.png', draw_map(frame, links, style, ROOT), style['jpeg_quality'])
-    save_image(folder / 'table.png', draw_table(frame, texts, style, ROOT), style['jpeg_quality'])
-    write_csv(folder / 'table.csv', table_rows(frame, texts), ['tag', 'team', 'role', 'text'])
+    draw_all(folder, path, image, frame, texts, links, kinds, style)
     return dict(group=group, image=shown(path), folder=shown(folder), texts_from=origin,
                 ground_mode=frame['ground_mode'] or '', notes='; '.join(frame['notes']),
                 **coverage_row(frame, radius, settings['min_people']))
+
+
+def stored_kinds(record, frame, texts, links, suggest, settings):
+    """Kinds of a stored record: its own, else from the rules again when they give the stored texts and links."""
+    if record.get('kinds'):
+        return {int(k): str(v) for k, v in record['kinds'].items()}, 'stored'
+    if record.get('texts_from') != 'suggestions' or not suggest:
+        return None, 'none: texts not from the suggestions'
+    result = suggest(frame, settings)
+    again = [(int(a), int(b), str(k)) for a, b, k in result['links']]
+    if {int(k): str(v) for k, v in result['texts'].items()} != texts or again != links:
+        return None, 'none: the suggestions now give other texts or links'
+    return {int(k): str(v['kind']) for k, v in result['players'].items()}, 'suggestions again, same texts and links'
+
+
+def redraw(args, config, start):
+    """All drawings of an earlier run again from its frame.json files and the pictures, into a new run folder."""
+    source_run = args.redraw.resolve()
+    files = sorted(source_run.glob('*/*/frame.json'))[:args.limit]
+    if not files:
+        raise FileNotFoundError(f'no frame.json in {source_run}')
+    style = config['drawing']
+    suggest, suggest_settings = suggester(config)
+    target = new_run_dir(args.output or ROOT / config['output'])
+    pictures = []
+    for i, file in enumerate(files, 1):
+        record = json.loads(file.read_text(encoding='utf-8'))
+        path = Path(record['image']) if Path(record['image']).is_absolute() else ROOT / record['image']
+        image = cv2.imread(str(path))
+        if image is None:
+            raise FileNotFoundError(path)
+        if sha256(path) != record['image_sha256']:
+            raise ValueError(f'{path}: differs from the picture of {shown(file)}')
+        frame = record['frame']
+        texts = {int(k): str(v) for k, v in record['texts'].items()}
+        links = [(int(a), int(b), str(k)) for a, b, k in record['links']]
+        kinds, kinds_from = stored_kinds(record, frame, texts, links, suggest, suggest_settings)
+        folder = target / file.parent.relative_to(source_run)
+        folder.mkdir(parents=True)
+        (folder / 'frame.json').write_text(json.dumps(dict(record, kinds=kinds), indent=2), encoding='utf-8')
+        draw_all(folder, path, image, frame, texts, links, kinds, style)
+        pictures.append(dict(folder=shown(folder), source=shown(file.parent), image=record['image'],
+                             frame_json_sha256=sha256(file), kinds_from=kinds_from))
+        print(f'{i}/{len(files)} {record["image"]}: kinds {kinds_from}', flush=True)
+    manifest = dict(
+        kind='drawings again from the frame.json files of an earlier run; no model loaded, frames not changed',
+        source_run=shown(source_run),
+        source_manifest_sha256=sha256(source_run / 'manifest.json') if (source_run / 'manifest.json').is_file()
+        else None, drawing=style, suggestion_settings=suggest_settings, config=shown(args.config),
+        config_sha256=sha256(args.config),
+        code_sha256={p: sha256(ROOT / p) for p in CODE if (ROOT / p).is_file()}, git=git_state(),
+        arguments={k: str(v) for k, v in vars(args).items()}, credit=CREDIT, pictures=pictures,
+        check='sha256 of every picture matches image_sha256 of its frame.json',
+        created_utc=datetime.now(timezone.utc).isoformat(), seconds=round(time.perf_counter() - start, 1))
+    (target / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    print('Report:', shown(target))
 
 
 def summarise(group, rows):
@@ -167,6 +249,7 @@ def main():
     source_group.add_argument('--image', type=Path, help='one picture')
     source_group.add_argument('--images', type=Path, help='a folder of pictures')
     source_group.add_argument('--datasets', nargs='+', help='still datasets of the coverage config; the default')
+    source_group.add_argument('--redraw', type=Path, help='run folder: its drawings again, without any model')
     parser.add_argument('--limit', type=int, help='first n pictures only, for a trial')
     parser.add_argument('--device', default='0')
     parser.add_argument('--output', type=Path, help='run folder root; default output from the config')
@@ -175,6 +258,8 @@ def main():
         parser.error('use cpu or a single CUDA device index')
     start = time.perf_counter()
     config = read_yaml(args.config)
+    if args.redraw:
+        return redraw(args, config, start)
     settings, loaded, config_digests = load_settings(config)
     tracking = loaded['tracking_config']
     weights, weights_manifest = ROOT / tracking['weights'], ROOT / tracking['weights_manifest']
