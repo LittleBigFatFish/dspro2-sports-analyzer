@@ -8,7 +8,7 @@ tracking_config: configs/tracking.yaml
 teams_config: configs/teams.yaml
 # Ground map: map block and frozen chosen block, through ground.settings_from; no depth model in the clip mode.
 ground_config: configs/ground.yaml
-# Ball boxes are kept from report_confidence of the scoring config, as for one picture.
+# Ball boxes are kept from report_confidence of the scoring config (the picture mode keeps them from 0.1).
 scoring_config: configs/scoring.yaml
 # Band limits, horizon and pressure radius.
 movement_config: configs/movement.yaml

@@ -69,6 +69,11 @@ inference and transparent pixels are composited on white. Downloads contain no
 source metadata. The pretrained model detects general classes such as `person`
 and `sports ball`; it does not yet distinguish teams or player/referee roles.
 
+Below the result, **Suggest for every player** runs the picture pipeline of
+[player suggestions](docs/player-suggestions.md) on the CPU: slide, table per player, notes and limits.
+It needs the fine-tuned detector weights named in `configs/tracking.yaml` with their training
+manifest and `models/yolo26n-depth.pt`; both are checked against their manifests before loading.
+
 This version supports still images. Video, tracking and live feeds are separate
 steps. The launcher binds to localhost; each browser session owns its model.
 This is a local project app, not a public multi-user deployment.
