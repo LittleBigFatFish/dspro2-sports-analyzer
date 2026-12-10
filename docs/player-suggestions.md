@@ -61,6 +61,17 @@ python -m unittest tests.test_ground tests.test_situation tests.test_pass_option
 
 `analyze_picture.py` needs the GPU environment, the fine-tuned detector weights and `models/yolo26n-depth.pt`. Everything else runs on the CPU. Every run folder has a manifest with settings, file hashes and the git state.
 
+## On the page
+
+The local web app (`py -3.12 scripts/setup.py app`) runs both modes on the CPU. Uploads stay in session memory; a clip is written to a temporary file for the pipeline and deleted right after.
+
+- Picture section, below the detector result of the main page: the button "Suggest for every player" gives the slide (marked picture, top-down map, grouped table), a table with one row per player (tag, team, kind, sentence), the notes of the picture and the time of each step. Slide and table can be downloaded.
+- Clip page, "Clip suggestions" in the sidebar: a start second and up to 20 seconds of the uploaded clip are tracked. The page shows the rendered video, the movement per player (share of each speed band, who closes down whom), the closing-down events, and for each second the ball holder, the counts and the sentence and movement state per player. A legend explains the arrows and boxes.
+
+Time on the CPU for 10 seconds of 720p video (250 frames): about one minute in total (54 to 93 s in three runs), of which detecting and tracking takes more than half, the camera movement 5 to 12 s, rules and video 17 to 25 s. The accuracy numbers of this page were measured with annotated boxes and tracks; with the tracker of the page, tracks break, a player can get a new tag, and 19% of the player-frames of the test clip had no movement because their track was younger than one second.
+
+Both use the fine-tuned detector and the frozen settings of the configs; the sidebar settings of the main page do not change them. Each mode names its settings on the page and has a "Limits" expander with the limits of this page in short sentences; the clip page also lists the measured numbers.
+
 ## How the checks are set up
 
 - Settings were chosen on tuning data only: 12 SoccerNet GSR train clips and 12 SkillCorner matches. The report sets (GSR valid and test, 8 held-out SkillCorner matches) were run once per part, after the settings were frozen in the config.

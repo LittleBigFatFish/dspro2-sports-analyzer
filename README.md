@@ -74,8 +74,12 @@ Below the result, **Suggest for every player** runs the picture pipeline of
 It needs the fine-tuned detector weights named in `configs/tracking.yaml` with their training
 manifest and `models/yolo26n-depth.pt`; both are checked against their manifests before loading.
 
-This version supports still images. Video, tracking and live feeds are separate
-steps. The launcher binds to localhost; each browser session owns its model.
+The second page, **Clip suggestions** (sidebar), tracks a short uploaded clip on the CPU and shows a rendered
+video, movement per player, who closes down whom and the suggestions second by second. Tracking needs
+`lap` as pinned in `requirements-video.txt`. Clips up to 50 MiB are accepted and at most 20 seconds are analysed.
+
+This version supports still images and short uploaded clips. Live feeds are a
+separate step. The launcher binds to localhost; each browser session owns its model.
 This is a local project app, not a public multi-user deployment.
 
 App checks (after installing the dependencies):
