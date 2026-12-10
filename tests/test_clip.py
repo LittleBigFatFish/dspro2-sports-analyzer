@@ -6,8 +6,9 @@ import numpy as np
 import yaml
 
 from sports_analyzer import ground
-from sports_analyzer.clip import (best_ball, build_frame, displacements, drawing_frame, load_settings, map_view,
-                                  overlay_map, track_roles, velocity_on_map, window_length, window_state)
+from sports_analyzer.clip import (best_ball, build_frame, clip_map, clip_slide, displacements, drawing_frame,
+                                  holder_kinds, load_settings, map_view, move_key, overlay_map, track_roles,
+                                  velocity_on_map, window_length, window_state)
 from sports_analyzer.flow import CAMERA_COLUMNS, MOTION_COLUMNS
 from sports_analyzer.suggestions import load_settings as suggestion_settings, suggest
 
@@ -154,17 +155,43 @@ class DrawingTests(unittest.TestCase):
     def test_map_overlay(self):
         style = yaml.safe_load((ROOT / 'configs/picture.yaml').read_text(encoding='utf-8'))['drawing']
         frame = build_frame(26, people(), None, SHAPE, SETTINGS, {12: (200.0, 0.0)}, 1.0)
-        to_px = map_view(frame, style)
+        to_px = map_view(frame, style, ROOT)
         inside = [to_px(p['position']) for p in frame['players']]
         self.assertTrue(all(0 <= x < style['map']['width'] and 0 <= y < style['map']['height'] for x, y in inside))
         canvas = np.zeros((style['map']['height'], style['map']['width'], 3), np.uint8)
-        overlay_map(canvas, frame, style, CONFIG['drawing'], SETTINGS['limits'], SETTINGS['horizon'])
+        overlay_map(canvas, frame, style, CONFIG['drawing'], SETTINGS['limits'], SETTINGS['horizon'], ROOT)
         self.assertGreater(int(canvas.sum()), 0)
         still = np.zeros_like(canvas)
         overlay_map(still, build_frame(26, people(), None, SHAPE, SETTINGS, {}, 1.0), style, CONFIG['drawing'],
-                    SETTINGS['limits'], SETTINGS['horizon'])
+                    SETTINGS['limits'], SETTINGS['horizon'], ROOT)
         self.assertEqual(int(still.sum()), 0)
         self.assertTrue(math.isfinite(next(p for p in frame['players'] if p['id'] == 12)['velocity'][0]))
+
+
+    def test_holder_and_kinds_in_drawing_ids(self):
+        result = dict(holder=12, players={10: dict(kind='press'), 12: dict(kind='pass')})
+        self.assertEqual(holder_kinds(result, {10: 3, 12: 5}), (5, {3: 'press', 5: 'pass'}))
+        self.assertEqual(holder_kinds(dict(result, holder=None), {10: 3, 12: 5})[0], None)
+
+    def test_arrow_colour_apart_from_the_others(self):
+        style = yaml.safe_load((ROOT / 'configs/picture.yaml').read_text(encoding='utf-8'))['drawing']
+        taken = [*style['colours'].values(), *style['links'].values(), CONFIG['drawing']['closes']]
+        arrow = np.array(CONFIG['drawing']['arrow'])
+        self.assertTrue(all(np.abs(arrow - np.array(c)).sum() >= 100 for c in taken))
+
+    def test_key_map_and_slide_sizes(self):
+        style = yaml.safe_load((ROOT / 'configs/picture.yaml').read_text(encoding='utf-8'))['drawing']
+        extra = CONFIG['drawing']
+        self.assertEqual(move_key(600, 20, 3, style, extra, ROOT).shape, (36, 600, 3))
+        frame = dict(build_frame(26, people(), (950, 690, 960, 700), SHAPE, SETTINGS, {12: (200.0, 0.0)}, 1.0),
+                     moved={12: (200.0, 0.0)}, shape=list(SHAPE))
+        shown, texts, links = drawing_frame(frame, {p['id']: 'keep the shape' for p in frame['players']}, [])
+        top = clip_map(frame, shown, links, style, extra, SETTINGS, ROOT, holder=1)
+        self.assertEqual(top.shape, (style['map']['height'], style['map']['width'], 3))
+        image = np.full(SHAPE + (3,), 90, np.uint8)
+        slide = clip_slide(image, frame, shown, texts, links, style, extra, SETTINGS, {k: 'keep_shape' for k in texts},
+                           1, 'title', 'credit', ROOT)
+        self.assertEqual(slide.shape, (style['slide']['height'], style['slide']['width'], 3))
 
 
 if __name__ == '__main__':

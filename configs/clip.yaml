@@ -22,12 +22,18 @@ window_s: 1.0
 # Frames with fewer person boxes get a note; the frame is still built.
 min_people: 6
 drawing:
-  # BGR: velocity arrow, faint dot at the predicted position one horizon ahead and its opacity.
-  arrow: [0, 230, 255]
+  # BGR: velocity arrow in light cyan, apart from the team colours, the ball yellow and the pass, press, mark and closes
+  # lines; faint dot at the predicted position one horizon ahead and its opacity.
+  arrow: [255, 255, 140]
   predicted: [255, 255, 255]
   predicted_share: 0.35
   # Link of a closing-down pair, from the one closing down to the target, drawn as an arrow.
   closes: [0, 140, 255]
+  # Legend names of the arrow and the dot, in the band under the picture and the map.
+  names: {moves: moves (last second), ahead: in 1 s, closes: closes down}
+  # Credit line of the slide: our models and methods; the dataset name comes from the tracking run.
+  credit: 'detector: fine-tuned YOLO26n (Ultralytics, AGPL-3.0), ByteTrack; camera movement: OpenCV optical flow; local
+    ground map and rules: ours'
 evaluation:
   output: outputs/clip_eval
   # One row per annotated track and one-second window: camera-compensated feet displacement rx, ry (pixels).

@@ -22,12 +22,13 @@ from scripts.build_gsr_view import write_csv
 from scripts.run_flow import environment
 from scripts.run_tracking import clip_frames, shown
 from sports_analyzer import gsr
-from sports_analyzer.clip import (clip_frame, clip_teams, drawing_frame, feature_frames, load_settings, overlay_map,
-                                  overlay_picture, read_yaml, states, track_roles, window_length)
+from sports_analyzer.clip import (clip_frame, clip_map, clip_picture, clip_slide, clip_teams, drawing_frame,
+                                  feature_frames, holder_kinds, load_settings, read_yaml, states, track_roles,
+                                  window_length)
 from sports_analyzer.comparison import new_run_dir
 from sports_analyzer.dataset_preparation import git_state, sha256
 from sports_analyzer.movement import closing_down
-from sports_analyzer.picture import draw_map, draw_picture, draw_table, table_rows
+from sports_analyzer.picture import draw_table, table_rows
 from sports_analyzer.suggestions import load_settings as suggestion_settings, suggest
 from sports_analyzer.tracking import read_frames, read_video
 
@@ -100,31 +101,44 @@ def save_image(path, image, quality):
         raise OSError(f'could not write {path}')
 
 
-def write_moment(folder, frame, result, image, style, extra, settings):
-    """frame.json, table.csv, table.png, picture.jpg and map.png of one moment."""
+def slide_title(clip, frame, fps, holder):
+    """<clip>, second <t>: N people, ball holder Pk (or no ball holder), with movement (or why not)."""
+    who = f'ball holder {holder}' if holder else 'no ball holder'
+    moving = sum(p['velocity'] is not None for p in frame['players'])
+    motion = f'movement for {moving}' if moving else 'no movement'
+    return f'{clip}, second {frame["frame"] / fps:.1f}: {len(frame["players"])} people, {who}, {motion}'
+
+
+def write_moment(folder, frame, result, image, style, extra, settings, clip, fps, credit):
+    """frame.json, table.csv, table.png, picture.jpg, map.png and slide.png of one moment."""
     folder.mkdir(parents=True)
     closing = closing_down(frame, settings['horizon'], settings['radius'])
     links = result['links'] + [(c['presser'], c['target'], 'closes') for c in closing]
     shown_frame, texts, drawn = drawing_frame(frame, result['texts'], links)
-    style = dict(style, arrows=[*style['arrows'], 'closes'], links=dict(style['links'], closes=extra['closes']))
+    number = {p['id']: int(p['tag'][1:]) for p in frame['players']}
+    holder, kinds = holder_kinds(result, number)
+    style = dict(style, arrows=[*style['arrows'], 'closes'], links=dict(style['links'], closes=extra['closes']),
+                 link_names=dict(style.get('link_names') or {}, closes=extra['names']['closes']))
     record = dict(frame=frame, texts=result['texts'], kinds={k: v['kind'] for k, v in result['players'].items()},
                   links=links, holder=result['holder'], notes=result['notes'], closing_down=closing,
                   states=states(frame, settings['limits'], settings['names']))
     (folder / 'frame.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
-    rows = [dict(row, track=p['id'], state=record['states'][p['id']] or '')
+    rows = [dict(row, track=p['id'], state=record['states'][p['id']] or '', kind=kinds[number[p['id']]])
             for row, p in zip(table_rows(shown_frame, texts), frame['players'])]
-    write_csv(folder / 'table.csv', rows, ['tag', 'track', 'team', 'role', 'state', 'text'])
-    save_image(folder / 'table.png', draw_table(shown_frame, texts, style, ROOT), style['jpeg_quality'])
-    picture = overlay_picture(draw_picture(image, shown_frame, drawn, style, ROOT), frame, style, extra,
-                              settings['limits'])
-    save_image(folder / 'picture.jpg', picture, style['jpeg_quality'])
-    top = overlay_map(draw_map(shown_frame, drawn, style, ROOT), frame, style, extra, settings['limits'],
-                      settings['horizon'])
-    save_image(folder / 'map.png', top, style['jpeg_quality'])
+    write_csv(folder / 'table.csv', rows, ['tag', 'track', 'team', 'role', 'state', 'kind', 'text'])
+    save_image(folder / 'table.png', draw_table(shown_frame, texts, style, ROOT, kinds, holder), style['jpeg_quality'])
+    save_image(folder / 'picture.jpg', clip_picture(image, frame, shown_frame, drawn, style, extra, settings['limits'],
+                                                    ROOT, holder), style['jpeg_quality'])
+    save_image(folder / 'map.png', clip_map(frame, shown_frame, drawn, style, extra, settings, ROOT, holder),
+               style['jpeg_quality'])
+    title = slide_title(clip, frame, fps, holder and f'P{holder}')
+    save_image(folder / 'slide.png', clip_slide(image, frame, shown_frame, texts, drawn, style, extra, settings, kinds,
+                                                holder, title, credit, ROOT), style['jpeg_quality'])
     moving = sum(s not in (None, settings['names'][0]) for s in record['states'].values())
     return dict(frame=frame['frame'], folder=shown(folder), people=len(frame['players']),
                 with_velocity=sum(p['velocity'] is not None for p in frame['players']), moving=moving,
                 closing_down=len(closing), holder=result['holder'] if result['holder'] is not None else '',
+                holder_tag=f'P{holder}' if holder else '',
                 notes='; '.join(dict.fromkeys(frame['notes'] + result['notes'])))
 
 
@@ -167,13 +181,15 @@ def main():
     images = images_of(form, path, feature_frames(stored['tracks'], step) | set(numbers))
     teams = clip_teams(stored['tracks'], split, images, step, teams_config)
     words = suggestion_settings(ROOT, config['suggestions_config'])
+    source = run['sources'][record['dataset']]
+    credit = f'{source.get("name") or source.get("title")}; {extra["credit"]}'
     target = new_run_dir(args.output or ROOT / config['output'])
     rows = []
     for number in numbers:
         frame = clip_frame(stored, camera, motion, number, teams, roles, settings, fps)
         result = suggest(frame, words)
         rows.append(write_moment(target / args.clip / f'{number:06d}', frame, result, images[number], style, extra,
-                                 settings))
+                                 settings, args.clip, fps, credit))
         print(f'{args.clip} frame {number}: {rows[-1]["people"]} people, {rows[-1]["with_velocity"]} with velocity, '
               f'{rows[-1]["closing_down"]} closing down; {rows[-1]["notes"] or "complete"}', flush=True)
     write_csv(target / 'moments.csv', rows, list(rows[0]))

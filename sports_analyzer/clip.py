@@ -17,6 +17,7 @@ import yaml
 
 from . import flow, ground
 from .movement import BANDS, band_name, next_positions, speed_of
+from .picture import draw_map, draw_picture, draw_table, fit, fit_size, ink, text_width, wrap, write
 from .teams import frame_positions, grass_hue, mark_outliers, outsider_teams, shirt_feature, track_features
 
 TEAMS = ('left', 'right')
@@ -211,12 +212,20 @@ def drawing_frame(frame, texts, links):
             [(number[a], number[b], kind) for a, b, kind in links])
 
 
-def map_view(frame, style):
+def holder_kinds(result, number):
+    """Ball holder and {id: kind} of a suggestion result in the ids of the drawing frame."""
+    holder = result['holder']
+    return (number[holder] if holder in number else None), {number[k]: v['kind'] for k, v in result['players'].items()}
+
+
+def map_view(frame, style, root=Path('.')):
     """Pixel of a map point as draw_map of sports_analyzer.picture places it, or None when nothing is placed."""
-    view = style['map']
+    view, path = style['map'], Path(root) / style['font']
     width, height, margin = view['width'], view['height'], view['margin_m']
     size = max(14, round(max(width, height) * style['text_per_1000'] / 1000))
-    top, bottom, side = int(3 * size), int(4 * size), int(1.5 * size)
+    side, small = int(1.5 * size), int(0.8 * size)
+    key_y = size // 3 + len(wrap(view['note'], small, width - 2 * side, path)) * int(1.2 * small) + size // 3
+    top, bottom = key_y + 2 * size, int(4 * size)
     placed_people = [p for p in frame['players'] if p['position'] is not None]
     players = [p['position'] for p in placed_people if p['role'] != 'referee']
     every = (players or [p['position'] for p in placed_people]) + ([frame['ball']] if frame['ball'] else [])
@@ -236,15 +245,22 @@ def faint_dot(canvas, centre, radius, colour, share):
     cv2.addWeighted(layer, share, canvas, 1 - share, 0, canvas)
 
 
+def edged_arrow(canvas, start, end, colour, line):
+    """Arrow in `colour` over an edge of the opposite brightness, as the link lines of the picture mode."""
+    tip = min(0.4, 8 * line / max(math.dist(start, end), 1))
+    for shade, thick in ((ink(colour), line + 2), (colour, line)):
+        cv2.arrowedLine(canvas, start, end, shade, thick, cv2.LINE_AA, tipLength=tip)
+
+
 def moving(frame, limits):
     """Players whose speed is above the first band limit."""
     return [p for p in frame['players'] if p.get('velocity') is not None and p['position'] is not None
             and speed_of(p['velocity']) * 3.6 >= limits[0]]
 
 
-def overlay_map(canvas, frame, style, extra, limits, horizon):
+def overlay_map(canvas, frame, style, extra, limits, horizon, root=Path('.')):
     """Velocity arrow of each moving player to its predicted position after `horizon` seconds, a faint dot there."""
-    to_px = map_view(frame, style)
+    to_px = map_view(frame, style, root)
     if to_px is None:
         return canvas
     line = max(2, round(max(canvas.shape[:2]) * style['line_per_1000'] / 1000))
@@ -252,22 +268,86 @@ def overlay_map(canvas, frame, style, extra, limits, horizon):
     for p in moving(frame, limits):
         start, end = to_px(p['position']), to_px(ahead[p['id']])
         faint_dot(canvas, end, max(6, line * 3), tuple(extra['predicted']), extra['predicted_share'])
-        cv2.arrowedLine(canvas, start, end, tuple(extra['arrow']), line, cv2.LINE_AA,
-                        tipLength=min(0.4, 8 * line / max(math.dist(start, end), 1)))
+        edged_arrow(canvas, start, end, tuple(extra['arrow']), line)
     return canvas
+
+
+def picture_factor(frame, style):
+    width = frame['shape'][1]
+    return math.ceil(style['min_width'] / width) if width < style['min_width'] else 1
 
 
 def overlay_picture(canvas, frame, style, extra, limits):
     """Arrow from the feet point of each moving player along its image movement of the second before."""
-    width = frame['shape'][1]
-    factor = math.ceil(style['min_width'] / width) if width < style['min_width'] else 1
-    line = max(2, round(max(canvas.shape[:2]) * style['line_per_1000'] / 1000))
+    factor = picture_factor(frame, style)
+    line = max(2, round(max(frame['shape']) * factor * style['line_per_1000'] / 1000))
     for p in moving(frame, limits):
         moved = frame['moved'].get(p['id'])
         if moved is None:
             continue
         x, y = feet(p['box'])
         start, end = (int(x * factor), int(y * factor)), (int((x + moved[0]) * factor), int((y + moved[1]) * factor))
-        cv2.arrowedLine(canvas, start, end, tuple(extra['arrow']), line, cv2.LINE_AA,
-                        tipLength=min(0.4, 8 * line / max(math.dist(start, end), 1)))
+        edged_arrow(canvas, start, end, tuple(extra['arrow']), line)
+    return canvas
+
+
+def move_key(width, size, line, style, extra, root=Path('.')):
+    """Dark band with the legend of the overlay: the movement arrow of the last second and the faint dot ahead."""
+    path, colours = Path(root) / style['font'], style['colours']
+    text, (x, y) = tuple(colours['text']), (size, size // 3)
+    band = np.full((int(1.8 * size), width, 3), colours['background'], np.uint8)
+    middle = y + int(0.6 * size)
+    edged_arrow(band, (x, middle), (x + 3 * size, middle), tuple(extra['arrow']), line)
+    items = [(extra['names']['moves'], (x + int(3.4 * size), y), size, text, None)]
+    x += int(3.4 * size + text_width(extra['names']['moves'], size, path) + 1.4 * size)
+    faint_dot(band, (x + size // 2, middle), max(6, size // 3), tuple(extra['predicted']), extra['predicted_share'])
+    items.append((extra['names']['ahead'], (x + int(1.3 * size), y), size, text, None))
+    write(band, items, path)
+    return band
+
+
+def clip_picture(image, frame, shown, links, style, extra, limits, root=Path('.'), holder=None):
+    """Picture of the picture mode with the movement arrows and their legend band below."""
+    canvas = overlay_picture(draw_picture(image, shown, links, style, root, holder), frame, style, extra, limits)
+    side = max(frame['shape']) * picture_factor(frame, style)
+    line = max(2, round(side * style['line_per_1000'] / 1000))
+    size = max(14, round(side * style['text_per_1000'] / 1000))
+    return np.vstack([canvas, move_key(canvas.shape[1], size, line, style, extra, root)])
+
+
+def clip_map(frame, shown, links, style, extra, settings, root=Path('.'), holder=None):
+    """Map of the picture mode, shortened by the legend band, with the arrows and dots and the band below it."""
+    view = style['map']
+    size = max(14, round(max(view['width'], view['height']) * style['text_per_1000'] / 1000))
+    line = max(2, round(max(view['width'], view['height']) * style['line_per_1000'] / 1000))
+    key = move_key(view['width'], int(0.8 * size), line, style, extra, root)
+    short = dict(style, map=dict(view, height=view['height'] - key.shape[0]))
+    canvas = overlay_map(draw_map(shown, links, short, root, holder), frame, short, extra, settings['limits'],
+                         settings['horizon'], root)
+    return np.vstack([canvas, key])
+
+
+def clip_slide(image, frame, shown, texts, links, style, extra, settings, kinds=None, holder=None, title='',
+               credit='', root=Path('.')):
+    """16:9 slide as draw_slide of sports_analyzer.picture lays it out, from the overlaid picture and map."""
+    slide, colours, path = style['slide'], style['colours'], Path(root) / style['font']
+    width, height, gap = slide['width'], slide['height'], slide['margin']
+    canvas = np.full((height, width, 3), colours['background'], np.uint8)
+    top, bottom = gap + int(1.5 * slide['title_size']), height - gap - int(1.5 * slide['credit_size'])
+    picture = fit(clip_picture(image, frame, shown, links, style, extra, settings['limits'], root, holder),
+                  int(width * slide['left']) - gap, bottom - top)
+    canvas[top:top + picture.shape[0], gap:gap + picture.shape[1]] = picture
+    x0 = 2 * gap + picture.shape[1]
+    across, high = width - gap - x0, int((bottom - top) * slide['map_share'])
+    view = dict(style, map=dict(style['map'], width=across, height=high),
+                text_per_1000=slide['map_text'] * 1000 / max(across, high))
+    canvas[top:top + high, x0:x0 + across] = clip_map(frame, shown, links, view, extra, settings, root, holder)
+    cv2.rectangle(canvas, (x0, top), (x0 + across - 1, top + high - 1), tuple(colours['header']), 1)
+    rest = bottom - top - high - gap
+    canvas[top + high + gap:bottom, x0:x0 + across] = draw_table(shown, texts, style, root, kinds, holder,
+                                                                 (across, rest))
+    write(canvas, [(title, (gap, gap), fit_size(title, slide['title_size'], width - 2 * gap, path),
+                    tuple(colours['text']), None),
+                   (credit, (gap, bottom + gap // 2), fit_size(credit, slide['credit_size'], width - 2 * gap, path),
+                    tuple(colours['header']), None)], path)
     return canvas
