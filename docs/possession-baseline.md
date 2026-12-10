@@ -1,0 +1,88 @@
+# Single-shot team possession baseline
+
+We reuse the combined checkpoint, ByteTrack and the existing jersey-based team
+split. This first integration estimates team possession for one continuous,
+constant-frame-rate clip from a video-format tracking run. Confirm the shot and
+frame rate before scoring. Group IDs are local to the clip and must be matched
+to the reference teams by shirt appearance before comparing possession.
+
+## Reproduce the run
+
+Run from our repository root in the established Python 3.12 environment:
+
+```bash
+python -m unittest tests.test_analytics tests.test_skillcorner tests.test_skillcorner_eval \
+  tests.test_tracking tests.test_team_split_video tests.test_report_table
+```
+
+Reuse a completed tracking run in `outputs/tracking/` with ball boxes and the
+original video available. The default review config is for `sportsaction_val`.
+For a different configured video dataset, set `dataset` in a local copy of
+`configs/teams_video.yaml` and pass that copy with `--config`. Never add private
+asset paths or footage to the branch.
+
+If we need a fresh GPU tracking run, first make the checkpoint and its original
+run manifest available at the paths in a local copy of `configs/tracking.yaml`.
+The tracking script verifies the weights against the training manifest.
+
+```bash
+python scripts/run_tracking.py --config configs/tracking.yaml --datasets sportsaction_val --limit 3
+```
+
+The limit selects the first three configured clips for a smoke run. Use an
+existing complete run or adjust the local inputs for the actual review clip.
+Read the run path and choose a single-shot clip id from its manifest. In Bash,
+set `TRACK_RUN` to that run directory and `CLIP_ID` to its clip id, then run:
+
+```bash
+: "${TRACK_RUN:?Set TRACK_RUN to the tracking run directory}"
+: "${CLIP_ID:?Set CLIP_ID to the reviewed clip id}"
+test -f "$TRACK_RUN/manifest.json" &&
+  python scripts/check_team_split_video.py --run "$TRACK_RUN" \
+    --possession-clip "$CLIP_ID" --workers 1
+```
+
+We report the source FPS separately from the tracking throughput. The output
+contains `possession.json`, a team contact sheet and a checksummed manifest.
+Interval frame numbers are one-based with exclusive ends. Times are relative
+to the first frame of the source clip. Team shares use attributed time as their
+denominator and are null if no time was assigned. Coverage uses the full clip.
+The export separates explainable free-ball estimates from unknown observations.
+
+## How we review the estimate
+
+- We start with one supported ball candidate per frame. The ball needs a unique
+  above-threshold box and corroboration from a nearby centre in an adjacent
+  frame. This provisional gate can discard a fast ball or accept a persistent
+  false positive. Nearness to player feet and a minimum uninterrupted hold
+  time determine estimated possession. A missing ball or an ambiguous team is
+  unknown. A supported ball outside the radius of all tracked players is
+  estimated as free; missing players can make that estimate wrong.
+- On a development clip, we review a false ball candidate, an occlusion and a
+  real possession change, then freeze the settings. On a separate check clip,
+  we annotate Team 1, Team 2, free and unknown intervals using original source
+  time before comparing them to the output.
+- We record team assignment on reviewed tracks, possession seconds and shares,
+  coverage, error versus the reference and one failure case. The contact sheet
+  shows team assignment. A full possession video overlay remains separate.
+- We keep approved derived CSV/JSON, manifests, command lines, hashes and
+  qualitative notes in the handoff. Restricted video, visualisations that
+  reproduce footage, raw datasets and checkpoints stay at the source.
+
+## GPU and laptop handoff
+
+We prioritise the real-clip possession check, then identify any missing
+YOLOv8n / YOLO12n / YOLO26n runs. The shared evaluation and timing entry points
+are `scripts/run_model_comparison.py`, `scripts/score_comparison.py` and
+`scripts/run_latency.py`. Timo's report configs and `scripts/report_table.py`
+can reuse existing predictions. For the architecture comparison, keep the
+dataset, image size, class mapping and evaluation protocol matched and report
+the head variant. Keep tuning/shared validation separate from independent
+evaluation. We leave data-size ablation separate from this comparison.
+
+For the laptop we take portable summaries rather than replaying video
+inference: the team/possession JSON, labelled intervals if shareable, the
+report table and timing summary, Optical Flow evaluation summaries with
+coverage, and WP14 predictions/reference metadata. We record the commit,
+settings, provenance and approved location for each artefact. The reported
+flow speeds use approximate metre estimates and should retain that label.
