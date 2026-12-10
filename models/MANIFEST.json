@@ -35,6 +35,15 @@
       "sha256": "525979822591a3447cfc49d943d6f7683508e25543407871c0ed8fed05fd2bd9",
       "sha256_check": "no published digest; recorded at download",
       "downloaded_utc": "2026-11-03"
+    },
+    {
+      "file": "yolo26n-depth.pt",
+      "source_url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-depth.pt",
+      "release_tag": "v8.4.0",
+      "bytes": 12998295,
+      "sha256": "befed1b8561d8b2eaa66274b070cdfc9c44853bda6d6d62a04759f9383af74e9",
+      "sha256_check": "matches the release asset digest",
+      "downloaded_utc": "2026-12-10"
     }
   ]
 }
