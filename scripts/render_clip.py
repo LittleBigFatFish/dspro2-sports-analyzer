@@ -326,6 +326,63 @@ def writer_for(path, size, fps, codes):
     raise RuntimeError(f'none of the codecs {codes} could write a readable file')
 
 
+def display_setup(config_path, root=ROOT):
+    """Clip config, video block, frame settings, the configs it names, drawing style and suggestion settings."""
+    config = read_yaml(config_path)
+    video = dict(config['video'], **{k: config['drawing'][k] for k in ('arrow', 'predicted', 'predicted_share')})
+    style = read_yaml(root / config['picture_config'])['drawing']
+    style = dict(style, arrows=[*style['arrows'], 'closes'],
+                 links=dict(style['links'], closes=config['drawing']['closes']))
+    tracking_config, teams_config = (read_yaml(root / config[k]) for k in ('tracking_config', 'teams_config'))
+    return dict(config=config, video=video, settings=load_settings(config, root), style=style,
+                tracking_config=tracking_config, teams_config=teams_config,
+                words=suggestion_settings(root, config['suggestions_config']))
+
+
+def track_teams(stored, names, images, setup):
+    """Role per track and team per split track; `images(wanted)` gives {frame: BGR image} for the shirt features."""
+    settings, tracking_config, tracks = setup['settings'], setup['tracking_config'], stored['tracks']
+    roles = track_roles(tracks, names, settings['roles'])
+    split_ids = [int(k) for k, v in names.items() if v in tracking_config['scoring']['split_classes']]
+    split = {t for t in roles if int(np.bincount(tracks[tracks[:, 1] == t, 2].astype(int)).argmax()) in split_ids}
+    step = tracking_config['scoring']['feature_step']
+    return roles, clip_teams(tracks, split, images(feature_frames(tracks, step)), step, setup['teams_config'])
+
+
+def clip_items(stored, camera, motion, numbers, fps, every, roles, teams, setup):
+    """Stable tags, the steady per-frame items, shots and map anchoring of the frames to render."""
+    video, settings, tracks = setup['video'], setup['settings'], stored['tracks']
+    tags = stable_tags(tracks, roles, numbers[0], numbers[-1])
+    items = moments(stored, camera, motion, numbers, teams, roles, tags, settings, setup['words'], fps)
+    shots, cuts = shots_of(camera, numbers)
+    view = layout(video)
+    scale, centres = anchors(items, shots, video, map_room(view['map'], video)[2:], fps, every)
+    steady(items, shots, video, settings, fps, every)
+    return dict(roles=roles, teams=teams, tags=tags, items=items, shots=shots, cuts=cuts, view=view, scale=scale,
+                centres=centres)
+
+
+def write_clip(frames, numbers, made, setup, out_path, fps, every, clip, credit):
+    """Renders the wanted frames of (frame, BGR image) pairs into out_path; returns the codec and the plain count."""
+    video = setup['video']
+    writer, code = writer_for(out_path, (video['width'], video['height']), fps / every, video['fourcc'])
+    wanted, index, plain, cuts = set(numbers), {n: i for i, n in enumerate(numbers)}, 0, made['cuts']
+    try:
+        for n, image in frames:
+            if n not in wanted:
+                continue
+            i = index[n]
+            m = made['items'][i]
+            plain += int(not m['frame']['ground_map'] or n in cuts)
+            writer.write(render(image, m, made['view'], made['scale'], made['centres'][i], setup['style'], video,
+                                setup['settings'], clip, fps, credit, n in cuts))
+            if n >= numbers[-1]:
+                break
+    finally:
+        writer.release()
+    return code, plain
+
+
 def main():
     parser = ArgumentParser()
     parser.add_argument('--config', type=Path, default=ROOT / 'configs/clip.yaml')
@@ -340,16 +397,11 @@ def main():
     if args.every < 1 or args.start < 0 or args.seconds is not None and args.seconds <= 0:
         parser.error('--every must be at least 1, --start at least 0 and --seconds above 0')
     started = time.perf_counter()
-    config = read_yaml(args.config)
-    video = dict(config['video'], **{k: config['drawing'][k] for k in ('arrow', 'predicted', 'predicted_share')})
+    setup = display_setup(args.config)
+    config, video, settings = setup['config'], setup['video'], setup['settings']
     tracking, flow = args.tracking.resolve(), args.flow.resolve()
     run, flows, record, flow_record = check_runs(tracking, flow, args.clip)
-    settings = load_settings(config, ROOT)
-    tracking_config, teams_config = (read_yaml(ROOT / config[k]) for k in ('tracking_config', 'teams_config'))
-    style = read_yaml(ROOT / config['picture_config'])['drawing']
-    style = dict(style, arrows=[*style['arrows'], 'closes'],
-                 links=dict(style['links'], closes=config['drawing']['closes']))
-    form, path, fps = clip_source(run, record, teams_config)
+    form, path, fps = clip_source(run, record, setup['teams_config'])
     with np.load(tracking / record['file']) as data:
         stored = dict(tracks=data['tracks'], shape=data['shape'],
                       balls=data['balls'] if 'balls' in data.files else np.empty((0, 6), np.float32))
@@ -357,40 +409,17 @@ def main():
         camera, motion = data['camera'], data['motion']
     numbers = frames_wanted(args, int(record['first_frame']), int(record['last_frame']), fps)
     names = run['settings']['model_names']
-    roles = track_roles(stored['tracks'], names, settings['roles'])
-    split_ids = [int(k) for k, v in names.items() if v in tracking_config['scoring']['split_classes']]
-    tracks = stored['tracks']
-    split = {t for t in roles if int(np.bincount(tracks[tracks[:, 1] == t, 2].astype(int)).argmax()) in split_ids}
-    step = tracking_config['scoring']['feature_step']
-    teams = clip_teams(tracks, split, images_of(form, path, feature_frames(tracks, step)), step, teams_config)
-    tags = stable_tags(tracks, roles, numbers[0], numbers[-1])
-    words = suggestion_settings(ROOT, config['suggestions_config'])
-    items = moments(stored, camera, motion, numbers, teams, roles, tags, settings, words, fps)
-    shots, cuts = shots_of(camera, numbers)
-    view = layout(video)
-    scale, centres = anchors(items, shots, video, map_room(view['map'], video)[2:], fps, args.every)
-    steady(items, shots, video, settings, fps, args.every)
+    roles, teams = track_teams(stored, names, lambda wanted: images_of(form, path, wanted), setup)
+    made = clip_items(stored, camera, motion, numbers, fps, args.every, roles, teams, setup)
+    teams, tags, shots, scale = made['teams'], made['tags'], made['shots'], made['scale']
     source = run['sources'][record['dataset']]
     credit = f'{source.get("name") or source.get("title")}; {config["drawing"]["credit"]}'
     target = new_run_dir(args.output or ROOT / video['output'])
     out_path = target / f'{args.clip}.mp4'
-    writer, code = writer_for(out_path, (video['width'], video['height']), fps / args.every, video['fourcc'])
-    wanted, index, plain = set(numbers), {n: i for i, n in enumerate(numbers)}, 0
+    wanted = set(numbers)
     frames = read_video(path) if form == 'video' else read_frames((f, p) for f, p in clip_frames(form, path)[1]
                                                                   if f in wanted)
-    try:
-        for n, image in frames:
-            if n not in wanted:
-                continue
-            i = index[n]
-            m = items[i]
-            plain += int(not m['frame']['ground_map'] or n in cuts)
-            writer.write(render(image, m, view, scale, centres[i], style, video, settings, args.clip, fps, credit,
-                                n in cuts))
-            if n >= numbers[-1]:
-                break
-    finally:
-        writer.release()
+    code, plain = write_clip(frames, numbers, made, setup, out_path, fps, args.every, args.clip, credit)
     seconds = round(time.perf_counter() - started, 1)
     manifest = dict(
         kind='one clip as a video from stored runs; no model is loaded, nothing is tuned',

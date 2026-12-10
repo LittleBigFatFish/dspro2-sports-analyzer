@@ -67,6 +67,18 @@ video:
   panel_size: 26
   # Short names of the movement states in the panel.
   states: {standing_walking: walking, jogging: jogging, running: running, high_speed: high speed, sprint: sprint}
+# One uploaded clip live (sports_analyzer/clip_pipeline.py): detector, tracker and confidences are those of
+# tracking_config and the flow those of flow_config, as in the stored runs. The limits and render_every are display
+# and upload choices, not tuned on anything.
+upload:
+  max_seconds: 20
+  default_seconds: 10
+  max_mib: 50
+  formats: [mp4, mov, avi]
+  flow_config: configs/flow.yaml
+  # Render every n-th frame at the frame rate divided by n; the rules run on the rendered frames, the movement window
+  # and the flow use every frame.
+  render_every: 1
 evaluation:
   output: outputs/clip_eval
   # One row per annotated track and one-second window: camera-compensated feet displacement rx, ry (pixels).
