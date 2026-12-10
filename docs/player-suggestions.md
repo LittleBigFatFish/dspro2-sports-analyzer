@@ -191,6 +191,22 @@ Benchmark (`scripts/evaluate_clip.py`): opponent pairs that are 3 to 10 m apart 
 
 Target on GSR valid: flagged pairs at least twice as often right as the share of all pairs, met (7.6 times). Our velocity is as good here as the true one; the limit is the rule itself (a straight line for one second), not the optical flow.
 
+With our own tracks (`scripts/evaluate_clip.py --own-tracks`, GSR valid, stored tracking and flow runs, no model run): the same moments, but our detector, ByteTrack, our team split from shirt colours. Our boxes are matched to the annotated players (IoU at least 0.5). The pair set is every true opponent pair 3 to 10 m apart (19,151 pairs, 1,162 end within 3 m, 6.1%); a pair we do not see or have no movement for is a miss, and a flagged pair outside the set (teammates in truth, no annotated player, other distance) counts as wrong.
+
+| GSR valid, 1,591 moments | Own tracks | Annotated boxes and tracks |
+|---|---|---|
+| Pairs with both players matched | 89.3% | all |
+| ... and both with a velocity | 67.8% | 96.4% |
+| ... and in different teams for us | 54.7% | all |
+| Flagged pairs | 690 | 1,098 |
+| Flagged pairs that are right, every flag counted | 31.3% | 37.2% |
+| Flagged pairs that are right, flags inside the pair set | 44.8% | 45.4% |
+| Pairs found, of all that close | 18.6% | 35.1% |
+| Pairs found, of those we fully see | 37.5% | 37.2% |
+| Movement state: same band / no velocity at all | 80.4% / 10.9% | 79.8% / 0.1% |
+
+Target, fixed before the run: with every flag counted, right at least twice as often as the share of all pairs; met (5.2 times). Where our tracker sees both players with movement the rule is as good as with annotated tracks. The loss is coverage: only 55% of the pairs are fully seen, so half of the closing pairs are never candidates. Of the 208 flags outside the pair set, 72 are at another true distance, 46 are teammates in truth, 41 have a box without an annotated player.
+
 Where it runs today from stored runs: GSR valid (58 clips, own tracks) and MultiSports val (132 clips). SoccerNet Tracking needs an optical flow run over its tracks. The Football Image Dataset and Soccana are single pictures (picture mode), SkillCorner has no video.
 
 ### Suggestions on our map against suggestions on true positions

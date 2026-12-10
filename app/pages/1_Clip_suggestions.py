@@ -38,6 +38,9 @@ CLIP_LIMITS = (
     'Measured on SoccerNet GSR valid: direction 7 degrees off; movement state right in 79 to 80%; '
     'next second 1.28 m off against 1.91 m for "stays"; closing down right in 45% of flagged pairs '
     'against 6% for any pair.',
+    'With our own tracks, as on this page (SoccerNet GSR valid): 31% of the flagged pairs are right, '
+    'counting every wrong team or wrong player as a miss, against 6% for any pair; '
+    '19% of the pairs that really close are found, because many players have no unbroken track.',
 )
 
 
