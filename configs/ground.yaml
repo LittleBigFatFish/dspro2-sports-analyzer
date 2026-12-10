@@ -1,0 +1,78 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Local ground map of one picture from its person boxes (sports_analyzer/ground.py) against GSR pitch positions.
+# Settings are chosen on gsr_train only; gsr_valid and gsr_test run once, after the chosen block is filled.
+output: outputs/ground
+map:
+  player_height_m: 1.8
+  # The row fit h = a * bottom + b needs this many boxes off the border; a box within border_px of the edge is left
+  # out of it.
+  min_boxes: 6
+  border_px: 2
+  # Smallest height in pixels used for the scale; points at or above the horizon get this one.
+  min_height_px: 4
+# Truth view per frame as in configs/depth_speed.yaml: homography from bbox_pitch_raw bottom middle to the feet point.
+truth:
+  ransac_px: 5.0
+  min_points: 6
+  max_residual_px: 3.0
+evaluation:
+  # Depth region of the box depth runs.
+  region: lower
+  # A pair is sideways when its true part across the camera view is at least its part along it; bands in metres.
+  bands: [10, 25]
+  within: 0.2
+  # Factor grid per axis for --tune: geometric from, to, count.
+  grids:
+    angle: [0.5, 20, 81]
+    distance: [5, 200, 81]
+    tilt: [0.5, 40, 81]
+    focal: [0.2, 20, 81]
+  # Fixed alpha of log h = c - alpha log d tried for few-box frames with the depth model.
+  alpha_grid: [0.5, 0.7, 0.85, 1.0]
+  # Targets are judged on this report dataset alone, with every clip in the depth run.
+  targets_on: gsr_valid
+# Frozen after tuning on gsr_train; a report run refuses to start while main or factors is missing.
+chosen:
+  # Median relative pair error, 1,734 gsr_train row-fit frames: distance 0.068, angle 0.085, focal 0.090, tilt 0.102.
+  main: row_distance
+  # 30 gsr_train frames without the row fit: depth model (alpha 0.5) 0.092 against own box heights 0.150.
+  few: few_depth_distance
+  # Lowest few-box error of the alpha grid (0.5 0.092, 0.7 0.103, 0.85 0.118, 1.0 0.133); median fitted alpha 0.66.
+  alpha: 0.5
+  # Factor with the lowest median relative pair error per variant on gsr_train (run 20261210T170554220349Z).
+  factors: {row_angle: 6.031, row_distance: 57.588, row_tilt: 5.271, row_focal: 1.683, depth_angle: 4.789,
+            depth_distance: 52.515, depth_tilt: 4.724, depth_focal: 1.5, few_own_distance: 52.515, few_own_focal: 1.888,
+            few_depth_distance: 72.521, few_depth_focal: 2.377}
+datasets:
+  gsr_train:
+    title: SoccerNet GSR train
+    path: data/raw/sn_gsr_2025/train
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: train
+    use: tuning
+    # Boxes and depths of the 12 clips of the optical flow tuning.
+    depth_run: outputs/box_depth/20261210T135606143048Z
+  gsr_valid:
+    title: SoccerNet GSR valid
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+    depth_run: outputs/box_depth/20261210T140110459978Z
+  gsr_test:
+    title: SoccerNet GSR test
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
+    depth_run: outputs/box_depth/20261210T140110459978Z
+# Fixed before any run; judged on targets_on as met or missed.
+targets:
+  pairs:
+    measure: Median relative error of the map distance between two people of a frame, against the true distance
+    target: at most 0.20
+    max_rel: 0.2
+  nearest:
+    measure: Share of players (with a team) whose nearest opponent on the map is the same person as on the pitch
+    target: at least 0.70
+    min_agreement: 0.7
