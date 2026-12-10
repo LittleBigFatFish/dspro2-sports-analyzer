@@ -7,7 +7,9 @@ the run folder; --detections <run folder> redoes the comparison from them on the
 
 Trials on tuning data only: --ball-confidence keeps ball boxes at other thresholds (person boxes stay at the report
 confidence; needs detections at --detect-confidence or lower) and --team-rule outliers splits the player boxes of a
-picture with teams.mark_outliers at the frozen limit of the teams config, so odd shirts get no team.
+picture with teams.mark_outliers at the frozen limit of the teams config, so odd shirts get no team; --team-rule
+keeper gives the shirt outliers that the frozen keeper rule accepts the team that rule gives (keeper_none: no team when
+it cannot place one), all other players keep the plain split.
 """
 from argparse import ArgumentParser
 from collections import Counter, defaultdict
@@ -45,7 +47,7 @@ from sports_analyzer.depth_speed import box_depths
 from sports_analyzer.ground import nearest_opponents, pair_distances, pair_measures
 from sports_analyzer.picture import detect, picture_frame, placer, sort_boxes
 from sports_analyzer.situation import compare, kappa, situation
-from sports_analyzer.teams import grass_hue, mark_outliers, shirt_feature, track_features
+from sports_analyzer.teams import grass_hue, keeper_team, mark_outliers, shared_kit, shirt_feature, track_features
 from sports_analyzer.tracking import match_boxes
 
 CODE = ('scripts/evaluate_picture_chain.py', 'scripts/analyze_picture.py', 'sports_analyzer/picture.py',
@@ -58,7 +60,7 @@ FIELD = ('player', 'goalkeeper')
 # Steps of the loss table: one true ingredient more at each step.
 VARIANTS = ('ours', 'true_teams', 'annotated_boxes', 'truth')
 HOLDERS = ('same', 'other', 'none', 'truth_only', 'ours_only')
-TEAM_RULES = ('split', 'outliers')
+TEAM_RULES = ('split', 'outliers', 'keeper', 'keeper_none')
 CREDIT = dict(detector='fine-tuned YOLO26n (Ultralytics, AGPL-3.0) from our training run',
               depth='Ultralytics YOLO26 depth (yolo26n-depth.pt), AGPL-3.0',
               labels='SoccerNet Game State Reconstruction (GSR)')
@@ -94,11 +96,7 @@ def outlier_split(image, frame, settings, outliers):
     further left in the picture is 'left'. Unchanged without a split or when the trimmed split has one group."""
     if not frame['split']['split']:
         return frame
-    feature = settings['feature']
-    grass = grass_hue(image, feature) if feature.get('grass') else None
-    index = [i for i, p in enumerate(frame['players']) if p['role'] == 'player']
-    features = track_features((k, shirt_feature(image, frame['players'][i]['box'], feature, grass))
-                              for k, i in enumerate(index))
+    index, features = shirts(image, frame, settings)
     assignment, _ = mark_outliers(features, outliers['limit'], outliers['rounds'])
     if len(set(assignment.values())) < 2:
         return frame
@@ -108,6 +106,59 @@ def outlier_split(image, frame, settings, outliers):
     teams = {index[k]: names[g] for k, g in assignment.items()}
     return dict(frame, players=[dict(p, team=teams.get(i)) if p['role'] == 'player' else p
                                 for i, p in enumerate(frame['players'])])
+
+
+def shirts(image, frame, settings):
+    """Player indices of a frame and the shirt features {position in that list: feature} of those with one."""
+    feature = settings['feature']
+    grass = grass_hue(image, feature) if feature.get('grass') else None
+    index = [i for i, p in enumerate(frame['players']) if p['role'] == 'player']
+    return index, track_features((k, shirt_feature(image, frame['players'][i]['box'], feature, grass))
+                                 for k, i in enumerate(index))
+
+
+def keeper_like(track, boxes, assignment, settings):
+    """The accepting tests of teams.keeper_team on one picture: at one end of the split players, box height fits."""
+    players = np.array([boxes[t] for t in boxes if t in assignment]).reshape(-1, 2)
+    if track not in boxes or len(players) < settings['min_players']:
+        return False
+    x, height = boxes[track]
+    low, high = settings['height']
+    return abs(2 * np.mean(players[:, 0] < x) - 1) >= settings['min_side'] and \
+        low <= height / np.median(players[:, 1]) <= high
+
+
+def keeper_split(image, frame, settings, outliers, keeper, strict=False):
+    """Frame where shirt outliers of one picture (teams.mark_outliers, frozen limit) that the keeper rule accepts take
+    the team that rule gives; strict: no team when it cannot place one. Everybody else keeps the plain split.
+
+    The picture is one frame of the keeper rule, each player box its own track (x centre, box height). Outliers sharing
+    a kit (teams.shared_kit) are no candidates. The rule's groups are named by the plain-split side most of their
+    players have. Adds keeper_candidates: [(id, placed)].
+    """
+    if not frame['split']['split']:
+        return dict(frame, keeper_candidates=[])
+    index, features = shirts(image, frame, settings)
+    assignment, marked = mark_outliers(features, outliers['limit'], outliers['rounds'])
+    if len(set(assignment.values())) < 2:
+        return dict(frame, keeper_candidates=[])
+    people = frame['players']
+    boxes = {k: ((people[i]['box'][0] + people[i]['box'][2]) / 2, people[i]['box'][3] - people[i]['box'][1])
+             for k, i in enumerate(index)}
+    sides = [Counter(people[index[k]]['team'] for k, v in assignment.items() if v == g) for g in (0, 1)]
+    names = {g: max(TEAMS, key=lambda t: (sides[g][t], -sides[1 - g][t])) for g in (0, 1)}
+    if names[0] == names[1]:
+        return dict(frame, keeper_candidates=[])
+    kit, teams, found = set(shared_kit(features, marked, {0: boxes}, keeper['shared_kit'])), {}, []
+    for k in marked:
+        if k in kit or not keeper_like(k, boxes, assignment, keeper):
+            continue
+        group = keeper_team(k, {0: boxes}, assignment, keeper)
+        found.append((people[index[k]]['id'], group is not None))
+        if group is not None or strict:
+            teams[index[k]] = None if group is None else names[group]
+    return dict(frame, keeper_candidates=found,
+                players=[dict(p, team=teams[i]) if i in teams else p for i, p in enumerate(people)])
 
 
 def same_frame(a, b):
@@ -224,6 +275,8 @@ def compare_frame(record, truth, image, settings, rule, suggest, threshold, ball
     ours = picture_frame(image, boxes, used, ground=cached_ground(ground, numbers(record['people_depths'])))
     if trial['team_rule'] == 'outliers':
         ours = outlier_split(image, ours, settings, trial['outliers'])
+    elif trial['team_rule'].startswith('keeper'):
+        ours = keeper_split(image, ours, settings, trial['outliers'], trial['keeper'], trial['team_rule'] != 'keeper')
     persons = annotated(truth, shape)
     found = matched(ours['players'], [b for _, b in persons], threshold)
     ids = {k: truth['players'][persons[a][0]]['id'] for k, a in found.items()}
@@ -250,6 +303,10 @@ def compare_frame(record, truth, image, settings, rule, suggest, threshold, ball
             counts[f'goalkeeper_{mine["role"]}_{side(true["team"], team)}'] += 1
         elif true['role'] == 'referee':
             counts[f'referee_{mine["role"]}_{"team" if team in TEAMS else "none"}'] += 1
+    for k, placed in ours.get('keeper_candidates', []):
+        role = people[ids[k]]['role'] if k in ids else 'unmatched'
+        counts[f'candidate_{role}'] += 1
+        counts[f'candidate_{role}_{"placed" if placed else "unplaced"}'] += 1
     a = renamed(ours, ids, names)
     frames = dict(ours=a, true_teams=with_truth(a, people), truth=truth,
                   annotated_boxes=box_frame(truth, persons, shape, settings['ground'], ground,
@@ -372,7 +429,7 @@ def summary_row(name, counts, confusion, pairs, within, trial=None):
     row.update(ball_found_share=share(c['ball_found'], row['ball_annotated']),
                ball_any_share=share(c['ball_found'] + c['ball_far'], row['ball_annotated']),
                ball_false_share=share(c['ball_false'], c['ball_false'] + c['ball_none']))
-    row.update({k: c[k] for k in sorted(c) if k.startswith(('ground_', 'goalkeeper_', 'referee_')) and
+    row.update({k: c[k] for k in sorted(c) if k.startswith(('ground_', 'goalkeeper_', 'referee_', 'candidate_')) and
                 k not in ('referee_annotated', 'referee_matched')})
     row.update(team_n=c['team_n'], **{f'team_{k}': share(c[f'team_{k}'], c['team_n'])
                                       for k in ('right', 'wrong', 'none')})
@@ -501,7 +558,8 @@ def main():
     parser.add_argument('--detect-confidence', type=float, help='trial: detector confidence of a GPU pass')
     parser.add_argument('--ball-confidence', type=float, nargs='+', help='trial: ball box thresholds to compare')
     parser.add_argument('--team-rule', nargs='+', choices=TEAM_RULES, default=['split'],
-                        help='trial: split as the pipeline, or outliers (teams.mark_outliers at the frozen limit)')
+                        help='trial: split as the pipeline, outliers (teams.mark_outliers at the frozen limit), keeper '
+                             'or keeper_none (frozen keeper rule for shirt outliers)')
     parser.add_argument('--outlier-limit', type=float, help='trial: outlier limit instead of the frozen one')
     args = parser.parse_args()
     if args.device != 'cpu' and not args.device.isdecimal():
@@ -525,7 +583,8 @@ def main():
         parser.error('trial options run on tuning datasets only')
     outliers = dict(loaded['teams_config']['outliers'], **({} if args.outlier_limit is None
                                                            else dict(limit=args.outlier_limit)))
-    trials = [dict(ball=b, team_rule=t, outliers=outliers) for t in args.team_rule for b in balls]
+    trials = [dict(ball=b, team_rule=t, outliers=outliers, keeper=loaded['teams_config']['keeper'])
+              for t in args.team_rule for b in balls]
     rule = rule_of(config['situation_config'])
     suggest = suggester(config['suggestions_config'])
     clips = {n: [d for d in gsr.clip_dirs(ROOT / datasets[n]['path'])

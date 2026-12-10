@@ -7,9 +7,9 @@ import numpy as np
 import yaml
 
 from scripts.evaluate_picture_chain import (HOLDERS, annotated, ball_outcome, best_option, box_frame, cached_ground,
-                                            holder_outcome, holder_rows, kept, matched, naming, numbers, outlier_split,
-                                            plain, position_parts, renamed, restricted, same_frame, side, step_rows,
-                                            summary_row, with_truth)
+                                            holder_outcome, holder_rows, keeper_split, kept, matched, naming, numbers,
+                                            outlier_split, plain, position_parts, renamed, restricted, same_frame,
+                                            side, step_rows, summary_row, with_truth)
 from sports_analyzer.situation import situation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -141,6 +141,43 @@ class TrialTests(unittest.TestCase):
         unsplit = dict(frame, split=dict(split=False, warning=False, share=None))
         self.assertIs(outlier_split(image, unsplit, dict(feature=TEAMS_CONFIG['feature']), TEAMS_CONFIG['outliers']),
                       unsplit)
+
+
+class KeeperTests(unittest.TestCase):
+    def scene(self, odd_x):
+        """Red shirts on the left, blue on the right, one yellow shirt at odd_x; the plain split put him right."""
+        image = np.full((400, 1400, 3), (40, 140, 40), np.uint8)
+        spots = [(odd_x, (0, 220, 220), 'right')] + [(200 + 110 * k, (0, 0, 220), 'left') for k in range(4)] + \
+            [(800 + 110 * k, (220, 0, 0), 'right') for k in range(4)]
+        players = []
+        for i, (x, kit, team) in enumerate(spots, 1):
+            image[100:200, x:x + 40] = kit
+            players.append(dict(id=i, team=team, role='player', position=(x, 0),
+                                box=(float(x), 100.0, x + 40.0, 200.0)))
+        return image, dict(frame=0, ball=None, players=players, split=dict(split=True, warning=False, share=0.44))
+
+    def run_rule(self, odd_x, strict=False):
+        image, frame = self.scene(odd_x)
+        return keeper_split(image, frame, dict(feature=TEAMS_CONFIG['feature']), TEAMS_CONFIG['outliers'],
+                            TEAMS_CONFIG['keeper'], strict)
+
+    def test_keeper_at_the_end_takes_the_side_of_his_team(self):
+        out = self.run_rule(20)
+        self.assertEqual([p['team'] for p in out['players']], ['left'] * 5 + ['right'] * 4)
+        self.assertEqual(out['keeper_candidates'], [(1, True)])
+
+    def test_odd_shirt_in_the_middle_keeps_the_plain_split(self):
+        for strict in (False, True):
+            out = self.run_rule(650, strict)
+            self.assertEqual(out['keeper_candidates'], [])
+            self.assertEqual(out['players'][0]['team'], 'right')
+
+    def test_no_split_no_candidates(self):
+        image, frame = self.scene(20)
+        frame = dict(frame, split=dict(split=False, warning=False, share=None))
+        out = keeper_split(image, frame, dict(feature=TEAMS_CONFIG['feature']), TEAMS_CONFIG['outliers'],
+                           TEAMS_CONFIG['keeper'])
+        self.assertEqual((out['players'], out['keeper_candidates']), (frame['players'], []))
 
 
 class PositionTests(unittest.TestCase):
