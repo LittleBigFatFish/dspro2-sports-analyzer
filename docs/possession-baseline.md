@@ -8,12 +8,28 @@ to the reference teams by shirt appearance before comparing possession.
 
 ## Reproduce the run
 
-Run from our repository root in the established Python 3.12 environment:
+### Activate the Python environment and run the tests
+
+On the GPU machine, we run from the possession worktree and activate the
+existing Python 3.12 CUDA environment from the training worktree. A separate
+Git worktree does not contain or activate that environment automatically.
+
+```bash
+cd /home/johan/projects/dspro2-possession &&
+source /home/johan/projects/dspro2-training/.venv-cuda/bin/activate &&
+command -v python &&
+python --version
+```
+
+Keep using the same terminal, or repeat the activation in a new one. On
+another machine, use the path to its own project environment.
 
 ```bash
 python -m unittest tests.test_analytics tests.test_skillcorner tests.test_skillcorner_eval \
   tests.test_tracking tests.test_team_split_video tests.test_report_table
 ```
+
+### Reuse or create a tracking run
 
 Reuse a completed tracking run in `outputs/tracking/` with ball boxes and the
 original video available. The default review config is for `sportsaction_val`.
@@ -23,11 +39,19 @@ asset paths or footage to the branch.
 
 If we need a fresh GPU tracking run, first make the checkpoint and its original
 run manifest available at the paths in a local copy of `configs/tracking.yaml`.
-The tracking script verifies the weights against the training manifest.
+The tracking script verifies the weights against the training manifest. It also
+checks that ByteTrack's `lap` dependency is installed. The unit tests can pass
+without `lap`; install the pinned video requirements in the active environment
+before asking the CLI to create a new tracking run:
 
 ```bash
+python -m pip install -r requirements-video.txt &&
+python -c 'from importlib.metadata import version; import lap; print("lap", version("lap"))' &&
 python scripts/run_tracking.py --config configs/tracking.yaml --datasets sportsaction_val --limit 3
 ```
+
+If we changed the weight or dataset paths in a local tracking configuration,
+pass that file to `--config` instead.
 
 The limit selects the first three configured clips for a smoke run. Use an
 existing complete run or adjust the local inputs for the actual review clip.
