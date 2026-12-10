@@ -58,6 +58,11 @@ class BoxTests(unittest.TestCase):
         self.assertEqual(ball, (3, 3, 4, 4))
         self.assertEqual(sort_boxes([], ROLES, 'ball', 0.25), ([], None))
 
+    def test_ball_confidence_keeps_weaker_balls_only(self):
+        boxes = [('player', (0, 0, 5, 5), 0.2), ('ball', (1, 1, 2, 2), 0.15), ('ball', (3, 3, 4, 4), 0.05)]
+        self.assertEqual(sort_boxes(boxes, ROLES, 'ball', 0.25, 0.1), ([], (1, 1, 2, 2)))
+        self.assertEqual(sort_boxes(boxes, ROLES, 'ball', 0.25), ([], None))
+
 
 class SplitTests(unittest.TestCase):
     def test_two_kits_split_and_named_by_side(self):
@@ -101,6 +106,14 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(frame['ball'], (5.05, 3.0))
         self.assertEqual(frame['ball_box'], (500.0, 290.0, 510.0, 300.0))
         self.assertTrue(frame['ground_map'])
+
+    def test_ball_confidence_from_the_settings(self):
+        image, boxes = scene(ball=False)
+        boxes.append(('ball', (500, 290, 510, 300), 0.15))
+        self.assertIsNone(picture_frame(image, boxes, SETTINGS, Ground())['ball_box'])
+        frame = picture_frame(image, boxes, dict(SETTINGS, ball_confidence=0.1), Ground())
+        self.assertEqual(frame['ball_box'], (500.0, 290.0, 510.0, 300.0))
+        self.assertEqual(len(frame['players']), 9)
 
     def test_notes_name_what_is_missing(self):
         image, boxes = scene(reds=2, blues=2, referee=False, ball=False)

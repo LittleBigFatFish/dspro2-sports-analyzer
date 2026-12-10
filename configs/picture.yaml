@@ -5,6 +5,8 @@ output: outputs/picture
 tracking_config: configs/tracking.yaml
 # Boxes are kept from report_confidence of the scoring config, the confidence of the still image reports.
 scoring_config: configs/scoring.yaml
+# Ball boxes are kept from this lower confidence; chosen on the 12 GSR train tuning clips (picture chain benchmark).
+ball_confidence: 0.1
 # Shirt feature settings and the warning share of the team split.
 teams_config: configs/teams.yaml
 # min_boxes of the per-image team split check.

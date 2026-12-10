@@ -29,11 +29,13 @@ def detect(detector, image_path, imgsz, confidence):
     return [(b.label, tuple(b.xyxy), b.score) for b in boxes]
 
 
-def sort_boxes(boxes, roles, ball_label, confidence):
-    """Person boxes (role, xyxy) from left to right and the best ball box or None, at or above the confidence."""
+def sort_boxes(boxes, roles, ball_label, confidence, ball_confidence=None):
+    """Person boxes (role, xyxy) from left to right at or above the confidence and the best ball box or None at or
+    above ball_confidence (default: the confidence)."""
+    ball_confidence = confidence if ball_confidence is None else ball_confidence
     people = sorted(((roles[l], tuple(map(float, x))) for l, x, s in boxes if l in roles and s >= confidence),
                     key=lambda b: (b[1][0], b[1][1]))
-    balls = [(s, tuple(map(float, x))) for l, x, s in boxes if l == ball_label and s >= confidence]
+    balls = [(s, tuple(map(float, x))) for l, x, s in boxes if l == ball_label and s >= ball_confidence]
     return people, max(balls)[1] if balls else None
 
 
@@ -75,7 +77,8 @@ def picture_frame(image, boxes, settings, ground=None, depth=None):
     `depth` is an optional depth map of the picture; its box medians go to the ground map fit.
     """
     ground = ground or import_module('sports_analyzer.ground')
-    people, ball_box = sort_boxes(boxes, settings['roles'], settings['ball_label'], settings['confidence'])
+    people, ball_box = sort_boxes(boxes, settings['roles'], settings['ball_label'], settings['confidence'],
+                                  settings.get('ball_confidence'))
     teams, split = split_people(image, people, settings['feature'], settings['min_boxes'], settings['warning_share'])
     xyxy = [x for _, x in people]
     depths = box_depths(depth, xyxy, [settings['depth_region']])[:, 0] if depth is not None and people else None

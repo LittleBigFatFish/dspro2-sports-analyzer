@@ -85,11 +85,8 @@ def cached_ground(ground, depths):
 
 
 def kept(boxes, settings, ball):
-    """Boxes and settings of the pipeline with the ball threshold alone changed: people at the confidence, balls at
-    `ball`."""
-    people = set(settings['roles'])
-    limit = lambda label: ball if label == settings['ball_label'] else settings['confidence'] if label in people else 0
-    return [b for b in boxes if b[2] >= limit(b[0])], dict(settings, confidence=min(settings['confidence'], ball))
+    """Boxes and settings of the pipeline with the ball confidence alone changed to `ball`."""
+    return boxes, dict(settings, ball_confidence=ball)
 
 
 def outlier_split(image, frame, settings, outliers):
@@ -221,7 +218,7 @@ def compare_frame(record, truth, image, settings, rule, suggest, threshold, ball
     """
     ground = import_module('sports_analyzer.ground')
     shape = image.shape[:2]
-    trial = trial or dict(ball=settings['confidence'], team_rule='split', outliers=None)
+    trial = trial or dict(ball=settings['ball_confidence'], team_rule='split', outliers=None)
     boxes, used = kept([(label, tuple(xyxy), score) for label, *xyxy, score in record['boxes']], settings,
                        trial['ball'])
     ours = picture_frame(image, boxes, used, ground=cached_ground(ground, numbers(record['people_depths'])))
@@ -519,10 +516,11 @@ def main():
     picture_config = read_yaml(ROOT / config['picture_config'])
     settings, loaded, config_digests = load_settings(picture_config)
     step = args.step or config['step']
-    detect_confidence = args.detect_confidence or settings['confidence']
-    balls = args.ball_confidence or [settings['confidence']]
-    trial = step != config['step'] or detect_confidence != settings['confidence'] or \
-        balls != [settings['confidence']] or args.team_rule != ['split'] or args.outlier_limit is not None
+    frozen = min(settings['confidence'], settings['ball_confidence'])
+    detect_confidence = args.detect_confidence or frozen
+    balls = args.ball_confidence or [settings['ball_confidence']]
+    trial = step != config['step'] or detect_confidence != frozen or balls != [settings['ball_confidence']] or \
+        args.team_rule != ['split'] or args.outlier_limit is not None
     if trial and any(datasets[n]['use'] == 'report' for n in names):
         parser.error('trial options run on tuning datasets only')
     outliers = dict(loaded['teams_config']['outliers'], **({} if args.outlier_limit is None
@@ -560,7 +558,7 @@ def main():
             manifest.update(weights=source.get('weights'), depth_model=source.get('depth_model'))
             if detections['step'] != step:
                 raise ValueError(f'detections step {detections["step"]} differs from the step {step}')
-            if detections.get('confidence', settings['confidence']) > min(balls + [settings['confidence']]):
+            if detections.get('confidence', 0.25) > min(balls + [settings['confidence']]):
                 raise ValueError(f'detections kept from confidence {detections.get("confidence")} only')
         else:
             from scripts.run_tracking import environment
@@ -633,6 +631,9 @@ def main():
                                         'none; best option = receiver of the holder pass link, compared where both '
                                         'have the same holder (both none counts as same); holders table: kind and '
                                         'label agreement of the matched players split by the holder outcome',
+                            boxes=f'detector at {detect_confidence}; person boxes kept from {settings["confidence"]}, '
+                                  f'ball boxes from the ball confidence (frozen {settings["ball_confidence"]}, '
+                                  f'configs/picture.yaml)',
                             trials='tuning data only: ball_confidence keeps ball boxes at that threshold, person '
                                    'boxes at the report confidence; team_rule outliers splits the player boxes of a '
                                    'split picture with teams.mark_outliers at the frozen limit and rounds of the teams '

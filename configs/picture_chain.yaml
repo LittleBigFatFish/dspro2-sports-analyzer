@@ -3,7 +3,8 @@
 # image file of GSR frames (as scripts/analyze_picture.py does for an upload), scored against the annotations.
 # Nothing is tuned here: the pipeline and the rules read the frozen blocks of the configs below.
 output: outputs/picture_chain
-# Detector, team split, ground map and depth model settings, loaded as scripts/analyze_picture.py loads them.
+# Detector, team split, ground map and depth model settings, loaded as scripts/analyze_picture.py loads them; person
+# boxes from the report confidence, ball boxes from its ball_confidence (0.1, chosen on gsr_train with this script).
 picture_config: configs/picture.yaml
 # Situation rules: the chosen block.
 situation_config: configs/situation.yaml

@@ -117,15 +117,12 @@ class HelperTests(unittest.TestCase):
 
 class TrialTests(unittest.TestCase):
     def test_kept_changes_the_ball_threshold_alone(self):
-        settings = dict(roles=dict(player='player', referee='referee'), ball_label='ball', confidence=0.25)
-        boxes = [('player', (0, 0, 1, 1), 0.2), ('player', (0, 0, 1, 1), 0.3), ('ball', (0, 0, 1, 1), 0.12),
-                 ('ball', (0, 0, 1, 1), 0.08), ('referee', (0, 0, 1, 1), 0.1)]
-        out, used = kept(boxes, settings, 0.1)
-        self.assertEqual([b[2] for b in out], [0.3, 0.12])
-        self.assertEqual(used['confidence'], 0.1)
-        self.assertEqual(settings['confidence'], 0.25)
-        out, used = kept(boxes, settings, 0.25)
-        self.assertEqual(([b[2] for b in out], used['confidence']), ([0.3], 0.25))
+        settings = dict(roles=dict(player='player', referee='referee'), ball_label='ball', confidence=0.25,
+                        ball_confidence=0.1)
+        boxes = [('player', (0, 0, 1, 1), 0.2), ('ball', (0, 0, 1, 1), 0.12)]
+        out, used = kept(boxes, settings, 0.15)
+        self.assertEqual(out, boxes)
+        self.assertEqual((used['confidence'], used['ball_confidence'], settings['ball_confidence']), (0.25, 0.15, 0.1))
 
     def test_outlier_split_takes_odd_shirts_out(self):
         image = np.full((400, 1200, 3), (40, 140, 40), np.uint8)

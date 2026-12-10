@@ -59,8 +59,10 @@ def load_settings(config):
         raise FileNotFoundError(f'missing configs: {missing}')
     loaded = {k: read_yaml(ROOT / p) for k, p in paths.items()}
     teams, depth = loaded['teams_config'], loaded['depth_config']
+    confidence = loaded['scoring_config']['report_confidence']
     settings = dict(roles=config['roles'], ball_label=config['ball_label'], min_people=config['min_people'],
-                    confidence=loaded['scoring_config']['report_confidence'], feature=teams['feature'],
+                    confidence=confidence, ball_confidence=config.get('ball_confidence', confidence),
+                    feature=teams['feature'],
                     warning_share=teams['warning_share'], min_boxes=loaded['teams_stills_config']['min_boxes'],
                     ground=settings_from(loaded['ground_config']),
                     depth_region=depth['regions'][depth['chosen']['region']])
@@ -145,6 +147,11 @@ def draw_all(folder, path, image, frame, texts, links, kinds, style):
     write_csv(folder / 'table.csv', table_rows(frame, texts), ['tag', 'team', 'role', 'text'])
 
 
+def detector_confidence(settings):
+    """The detector keeps boxes from the lower of the person and the ball confidence; the frame filters each."""
+    return min(settings['confidence'], settings['ball_confidence'])
+
+
 def analyze(models, job, settings, detector_settings, suggest, suggest_settings, radius, style, folder):
     """Frame, texts, drawings and table of one picture into its folder; the picture row."""
     group, path, expected = job
@@ -155,7 +162,7 @@ def analyze(models, job, settings, detector_settings, suggest, suggest_settings,
     if expected and digest != expected:
         raise ValueError(f'{path}: differs from the dataset view')
     detector, depth_model, depth, device = models
-    boxes = detect(detector, path, detector_settings['imgsz'], settings['confidence'])
+    boxes = detect(detector, path, detector_settings['imgsz'], detector_confidence(settings))
     frame = picture_frame(image, boxes, settings, depth=depth_of(depth_model, image, depth, device))
     texts, links, kinds, origin = texts_for(frame, suggest, suggest_settings, radius)
     folder.mkdir(parents=True)
@@ -288,7 +295,8 @@ def main():
     write_csv(target / 'coverage.csv', summary, SUMMARY_COLUMNS)
     manifest = dict(
         kind='coverage on still pictures, no labels used; nothing is tuned on these pictures',
-        settings=dict(settings, imgsz=detector_settings['imgsz'], nms=detector_settings['nms'], holder_radius_m=radius,
+        settings=dict(settings, imgsz=detector_settings['imgsz'], nms=detector_settings['nms'],
+                      detector_confidence=detector_confidence(settings), holder_radius_m=radius,
                       holder_mode='pitch, on map positions', drawing=config['drawing']),
         texts_from='sports_analyzer.suggestions' if suggest else 'basic texts of sports_analyzer.picture',
         suggestion_settings=suggest_settings,
@@ -305,7 +313,9 @@ def main():
             ground_map='ground.fit_frame gave a fit from the person boxes (and their depths with use_depth)',
             teams=f'two shirt groups in this picture from at least {settings["min_boxes"]} player boxes, smaller '
                   f'group at least {settings["warning_share"]}',
-            teams_uneven='split made but the smaller group under the warning share', ball='a ball box',
+            teams_uneven='split made but the smaller group under the warning share',
+            boxes=f'detector at {detector_confidence(settings)}; person boxes kept from {settings["confidence"]}, '
+                  f'ball boxes from {settings["ball_confidence"]}', ball='a ball box',
             ball_on_map='ball box bottom middle placed on the map', holder=f'analytics.holder, pitch mode on map '
             f'positions, radius {radius} m'),
         files={n: sha256(target / n) for n in ('pictures.csv', 'coverage.csv')},
