@@ -1,0 +1,75 @@
+# Paths are relative to the repository root, not to this YAML file.
+# The ball through the frames where the detector misses it (sports_analyzer/ball_path.py), from the stored ball boxes
+# of a tracking run and the camera matrices of a flow run; no model run. Tuned on sn_tracking_train only.
+output: outputs/ball_path
+# Holder radius (image mode, in player box heights) and the gap of analytics.interpolate_ball (seconds).
+analytics_config: configs/analytics.yaml
+# Today's ball confidence of the clip mode: report_confidence of the scoring config.
+scoring_config: configs/scoring.yaml
+# Our definition: a ball is right when its centre is at most this many pixels from the annotated ball box centre.
+right_px: 20
+# Tracking classes whose median box height per frame sets the jump limit.
+height_classes: [player]
+# Gap lengths (missing frames) for the error of filled positions.
+gap_bins: [1, 2, 5, 10, 25, 40]
+# A second row of analytics.interpolate_ball on today's boxes with this longer gap (seconds), for comparison only.
+long_gap: 1.0
+# Values tried with --tune; picked by frames with the right holder minus frames with a wrong one (other, ours only).
+# start_score is the proposal value or keep_score, whichever is higher.
+grid:
+  max_gap: [5, 10, 15, 25, 40]
+  jump: [0.15, 0.25, 0.5, 1.0]
+  keep_score: [0.1, 0.25]
+proposal:
+  # Longest gap filled, in missing frames.
+  max_gap: 15
+  # Largest ball move per frame, in median player box heights of the frame, after the camera movement.
+  jump: 0.5
+  # A piece of the path needs one box at this score or more.
+  start_score: 0.25
+  # Lowest score of a box inside a path (the tracking run keeps ball boxes from 0.1).
+  keep_score: 0.1
+# Frozen after --tune on sn_tracking_train (run 20261210T204552702417Z); a report run refuses to start while a value is
+# null. Best pick with wrong balls at most twice today's: 8833 (today 7404, interpolate_ball 0.5 s 8713); the highest
+# pick, 8889 at max_gap 40, has 2.2 times today's wrong balls. Boxes under 0.25 cost more than they give at every gap.
+chosen:
+  max_gap: 25
+  jump: 0.5
+  start_score: 0.25
+  keep_score: 0.25
+datasets:
+  sn_tracking_train:
+    title: SoccerNet Tracking train
+    format: tracking
+    path: data/raw/sn_tracking_2023/train
+    use: tuning
+    tracking_run: outputs/tracking/20261206T220515834752Z
+    flow_run: outputs/flow/20261210T173710524976Z
+  sn_tracking_test:
+    title: SoccerNet Tracking test
+    format: tracking
+    path: data/raw/sn_tracking_2023/test
+    use: report
+    tracking_run: outputs/tracking/20261206T220515834752Z
+    flow_run: outputs/flow/20261210T173710524976Z
+  sn_gsr_valid:
+    title: SoccerNet GSR valid
+    format: gsr
+    path: data/raw/sn_gsr_2025/valid
+    use: report
+    tracking_run: outputs/tracking/20261206T220515834752Z
+    flow_run: outputs/flow/20261208T163914552492Z
+# Fixed before the report run from the train result; judged on each report dataset separately, met or missed.
+# (a) is today's rule (best box from 0.25), (c) analytics.interpolate_ball on (a) with the analytics gap, (d) the path.
+targets:
+  T1:
+    measure: Frames with the same holder as with the annotated ball, path (d) against (a)
+    min_gain: 0.20
+  T2:
+    measure: Pick (same holder minus other minus ours only), path (d) against (a)
+    min_gain: 0.15
+  T3:
+    measure: Larger of the ratios path (d) to (a) of wrong balls and of balls where none is annotated
+    max_ratio: 2.0
+  T4:
+    measure: Pick of the path (d) above that of plain interpolation (c)
