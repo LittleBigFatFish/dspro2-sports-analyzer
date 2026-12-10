@@ -1,0 +1,61 @@
+# Paths are relative to the repository root, not to this YAML file.
+# One picture to the shared frame (detector boxes, team split per picture, local ground map), drawings and coverage.
+output: outputs/picture
+# Weights, their run manifest and the detector settings come from here (fine-tuned YOLO26n: ball, player, referee).
+tracking_config: configs/tracking.yaml
+# Boxes are kept from report_confidence of the scoring config, the confidence of the still image reports.
+scoring_config: configs/scoring.yaml
+# Shirt feature settings and the warning share of the team split.
+teams_config: configs/teams.yaml
+# min_boxes of the per-image team split check.
+teams_stills_config: configs/teams_stills.yaml
+# Ground map settings: the map and the frozen chosen block, through ground.settings_from.
+ground_config: configs/ground.yaml
+# Depth model, its image size and box region; box depths go to the ground map fit (used by its few-box variant).
+depth_config: configs/depth_speed.yaml
+use_depth: true
+# Holder radius in metres: pitch block of the analytics config.
+analytics_config: configs/analytics.yaml
+# Detector labels: person boxes by role, and the ball.
+roles: {player: player, goalkeeper: goalkeeper, referee: referee}
+ball_label: ball
+# Pictures with fewer person boxes get a note; the frame is still built.
+min_people: 6
+# Texts from sports_analyzer.suggestions.suggest(frame, settings) when that module exists; these settings go with it.
+suggestions_config: configs/suggestions.yaml
+# Coverage on still pictures: datasets from this config, reported once, nothing is tuned on them.
+coverage:
+  dataset_config: configs/depth_speed.yaml
+  datasets: [football_val]
+drawing:
+  # Narrower pictures are enlarged by a whole factor before drawing, so tags stay readable.
+  min_width: 1600
+  # Lines and text in pixels per 1000 pixels of the longer side of the drawn picture.
+  line_per_1000: 3.0
+  text_per_1000: 22
+  font: models/Arial.ttf
+  jpeg_quality: 92
+  # BGR. Team colours away from grass green and from each other; ball in a third colour, referee grey.
+  colours:
+    left: [255, 80, 0]
+    right: [0, 0, 255]
+    none: [255, 255, 255]
+    referee: [150, 150, 150]
+    ball: [0, 230, 255]
+    text: [255, 255, 255]
+    background: [40, 40, 40]
+  # Link kinds drawn as arrows; other kinds are plain lines.
+  arrows: [pass]
+  # Line colour per link kind; kinds not listed use the default.
+  links:
+    nearest: [255, 255, 255]
+    pass: [0, 230, 255]
+    default: [255, 255, 255]
+  map:
+    # Size in pixels and the margin around the players, in metres.
+    width: 1400
+    height: 1000
+    margin_m: 4.0
+    note: 'Local ground map from this one picture: distances and directions only, no pitch position, no markings.'
+  table:
+    width: 1600
