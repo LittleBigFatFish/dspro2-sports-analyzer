@@ -59,6 +59,34 @@ the local clip as a visual review without ground truth. Compare the resulting
 intervals with our separately annotated reference before using the numbers in
 the report.
 
+### Prepare the Hofer review clip
+
+OpenCV's FFmpeg backend decoded zero frames from our AV1 WebM on WSL2.
+We use an H.264 review copy for both tracking and possession review. With
+an FFmpeg build that includes the `libdav1d` decoder and the `libx264` encoder,
+run the following beside the downloaded `hofer-c0133.webm`:
+
+```bash
+ffmpeg -hide_banner -nostdin -n -xerror -hwaccel none -c:v libdav1d \
+  -i hofer-c0133.webm -map 0:v:0 -vf 'fps=60,scale=1920:-2' -an \
+  -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -movflags +faststart \
+  hofer-c0133-1080p60.mp4 &&
+ffmpeg -hide_banner -nostdin -xerror -i hofer-c0133-1080p60.mp4 \
+  -map 0:v:0 -f null -
+```
+
+Set `VIDEO` to the resulting MP4. We annotate against this copy and record
+its hash in the tracking manifest because transcoding changes the resolution,
+frame rate and frame indices. We verified all 383 frames of the 1920 × 1080,
+60 FPS review copy by decoding it with FFmpeg. We use this short clip for a
+usability check.
+For possession accuracy we need a separately annotated clip with observable
+possession intervals.
+
+Source: [1. FC Hofer Filmtage vs. Hofer Filmwelt, 24 October 2026](https://commons.wikimedia.org/wiki/File:2026-10-24_2160p120_Fu%C3%9Fballmatch_1._FC_Hofer_Filmtage_vs._Hofer_Filmwelt_a7RVI_C0133FIX.webm),
+by PantheraLeo1359531, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The review copy is resized, resampled and has no audio. We keep it outside Git.
+
 ### Use an existing dataset run
 
 Reuse a completed tracking run in `outputs/tracking/` with ball boxes and the
