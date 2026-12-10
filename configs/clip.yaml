@@ -90,6 +90,16 @@ evaluation:
   near_m: 10.0
   # Targets are judged on this report dataset alone, with every clip of the samples run.
   targets_on: gsr_valid
+  # --own-tracks: the same moments with our own stored runs on GSR valid (detector, ByteTrack, our team split, our
+  # ground map, flow over our tracks) against the truth; no model runs. Our velocity is not required for a truth pair.
+  own_tracks:
+    dataset: gsr_valid
+    tracking: outputs/tracking/20261206T220515834752Z
+    flow: outputs/flow/20261208T163914552492Z
+    # Own player boxes to annotated boxes of the frame, one to one, as the picture chain benchmark.
+    iou: 0.5
+    # Annotated-tracks run read for the same moments.
+    annotated_run: outputs/clip_eval/20261210T173038564700Z
 datasets:
   gsr_valid:
     title: SoccerNet GSR valid
@@ -111,5 +121,12 @@ targets:
   A:
     measure: Precision of the closing-down list with our velocity (flow through the ground map) for "the pair is within
       the pressure radius one second later", against the base rate of the counted pairs
+    target: at least twice the base rate
+    min_ratio: 2.0
+  # Fixed before the own-tracks run (--own-tracks), judged on gsr_valid with every clip.
+  B:
+    measure: Precision of the closing-down list of our own tracks over every flagged pair (a flagged pair outside the
+      truth set is wrong) for "the pair is within the pressure radius one second later", against the base rate of the
+      truth pairs
     target: at least twice the base rate
     min_ratio: 2.0
