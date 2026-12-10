@@ -1,0 +1,74 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Pressure and space per player and the team picture (sports_analyzer.situation) on one frame of positions in metres.
+# The thresholds are our own definitions of under pressure, marked and free; no annotated label exists, so they are
+# not tuned for accuracy. The tuning clips only check that no label is nearly empty.
+evaluation:
+  output: outputs/situation
+  # Every step-th frame from the first one: 1, 6, 11, ...
+  step: 5
+  # Standard deviation (metres) of the random error added to each coordinate of every position and the ball.
+  noise_m: [0.5, 1.0, 2.0, 3.0]
+  repeats: 3
+  seed: 0
+  # Two open-space moves agree within this angle (degrees).
+  max_angle: 45.0
+  # A label under this share of the players on the truth positions counts as nearly empty.
+  min_label_share: 0.05
+  # Label shares on truth positions tried with --tune, for the check only.
+  candidates:
+    pressure_m: [2.0, 3.0, 4.0]
+    marked_m: [5.0, 7.0, 10.0]
+  # Local ground map for --positions map; its chosen block holds the settings given to ground.fit_frame.
+  ground_config: configs/ground.yaml
+# Values for --tune; a report run reads the chosen block.
+proposal:
+  # Opponents within this distance press the player; with one or more the label is under_pressure.
+  pressure_m: 3.0
+  # Nearest opponent within this distance: marked; farther: free.
+  marked_m: 7.0
+  # Open space: spots on these rings around the player, in this many directions, farther than marked_m from
+  # every opponent.
+  space_steps_m: [1.0, 2.0, 3.0, 4.0, 5.0]
+  directions: 16
+  # Players of each team within this distance of the ball.
+  ball_m: 10.0
+  # The attacking team is the team of the nearest player within this distance of the ball (analytics.holder).
+  holder_m: 1.5
+  # Team shape needs at least this many outfield players of the team.
+  min_team: 3
+# Frozen after the --tune run on gsr_train; a report run refuses to start while any value is null.
+chosen:
+  # The proposal kept: on the gsr_train truth positions under_pressure 32%, marked 38%, free 31%; no label under 5%
+  # for any candidate pair (lowest: marked 10% at 4 m and 5 m).
+  pressure_m: 3.0
+  marked_m: 7.0
+  space_steps_m: [1.0, 2.0, 3.0, 4.0, 5.0]
+  directions: 16
+  ball_m: 10.0
+  holder_m: 1.5
+  min_team: 3
+datasets:
+  gsr_train:
+    title: SoccerNet GSR train
+    format: gsr
+    path: data/raw/sn_gsr_2025/train
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: train
+    use: tuning
+    # The 12 clips of the optical flow tuning (configs/depth_speed.yaml).
+    clips: [SNGS-060, SNGS-061, SNGS-062, SNGS-063, SNGS-097, SNGS-098, SNGS-099, SNGS-100, SNGS-151, SNGS-152,
+            SNGS-153, SNGS-154]
+  gsr_valid:
+    title: SoccerNet GSR valid
+    format: gsr
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+  gsr_test:
+    title: SoccerNet GSR test
+    format: gsr
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
