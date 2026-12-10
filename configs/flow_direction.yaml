@@ -1,0 +1,53 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Ground velocity of a player from the optical flow (scripts/evaluate_flow.py report run) and the local ground map
+# (sports_analyzer/ground.py), against the true velocity on GSR pitch positions; CPU only.
+# Nothing is tuned here: flow, ground map and band limits are frozen in their own configs. Report sets run once.
+output: outputs/flow_direction
+inputs:
+  # One row per player and one-second window: camera-compensated feet displacement rx, ry (pixels), true speed.
+  samples_run: outputs/flow_eval/20261208T164627225540Z
+  # Same rows with the speed variants; 0-based columns by position, its header repeats V1 and V2.
+  speeds_run: outputs/depth_speed/20261210T141137408465Z
+  columns: {V0: 28, V1: 29, common: 37}
+# Frozen map settings (map and chosen block); frames without the row fit get no map and are counted.
+ground: configs/ground.yaml
+few: none
+# Band limits of the true speed and the horizon of the next second.
+movement: configs/movement.yaml
+evaluation:
+  # Weight of the vertical image movement for the plain image direction, as in configs/flow.yaml.
+  vertical_gain: 3.0
+  player_height_m: 1.8
+  # Direction measures for players whose true speed over the window is at least these values (m/s).
+  moving_ms: [1.0, 2.0]
+  within_deg: [20, 45]
+  # Random direction baseline.
+  seed: 0
+  # Targets are judged on this report dataset alone, with every clip of the samples run.
+  targets_on: gsr_valid
+datasets:
+  gsr_valid:
+    title: SoccerNet GSR valid
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+    # Annotated boxes (every fifth frame, clipped) of the box depth run; the depths are not used.
+    depth_run: outputs/box_depth/20261210T140110459978Z
+  gsr_test:
+    title: SoccerNet GSR test
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
+    depth_run: outputs/box_depth/20261210T140110459978Z
+# Fixed before the report run; judged on targets_on as met, missed or not measured.
+targets:
+  A:
+    measure: Median angle between the ground-map velocity and the true velocity, players moving at 2 m/s or more
+    target: at most 20 degrees
+    min_speed_ms: 2.0
+    max_deg: 20
+  B:
+    measure: Median position error one second after the window with the ground-map velocity, against "stays"
+    target: lower than for "stays where it is"
