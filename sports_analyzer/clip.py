@@ -35,7 +35,8 @@ def load_settings(config, root):
                 window_s=config['window_s'], roles=config['roles'],
                 ball_confidence=read_yaml(root / config['scoring_config'])['report_confidence'],
                 limits=moves['bands']['limits_kmh'], names=moves['bands']['names'],
-                horizon=moves['next']['horizon_s'], radius=moves['next']['pressure_radius_m'])
+                horizon=moves['next']['horizon_s'], radius=moves['next']['pressure_radius_m'],
+                velocity=dict(dict(min_window_s=None, max_missing=0), **(config.get('velocity') or {})))
 
 
 def feet(xyxy):
@@ -142,6 +143,37 @@ def displacements(camera, motion, tracks, end, length):
     return out, None
 
 
+def relaxed_displacements(camera, tracks, end, length, max_missing=0, min_length=None):
+    """displacements with gaps and young tracks allowed: a track boxed at `end` and at the window start (or, when
+    min_length is set, first boxed inside the window at least min_length pairs before `end`) with at most
+    `max_missing` frames without a box between, valid camera pairs and no cut over its own window. Each displacement is
+    scaled to the full window, so dividing by the window seconds gives the speed over the shorter window.
+
+    Returns {track: (dx, dy)}, the reason of the full window or None, and {track: pairs of its own window}.
+    """
+    start = end - length
+    reason = window_state(camera, start, end)
+    rows = flow.by_frame(camera)
+    inside = tracks[(tracks[:, 0] >= start) & (tracks[:, 0] <= end)]
+    boxes = {}
+    for r in inside:
+        boxes.setdefault(int(r[1]), {})[int(r[0])] = r[3:7]
+    out, windows = {}, {}
+    for t in sorted(boxes):
+        seen = boxes[t]
+        if end not in seen:
+            continue
+        begin = min(seen)
+        if begin > start and (min_length is None or end - begin < min_length):
+            continue
+        if window_state(camera, begin, end) or (end - begin + 1) - len(seen) > max_missing:
+            continue
+        matrix = flow.window_matrix(rows, begin, end)
+        moved = flow.displacement(feet(seen[begin]), feet(seen[end]), matrix)[0] * length / (end - begin)
+        out[t], windows[t] = tuple(float(v) for v in moved), end - begin
+    return out, reason if not out else None, windows
+
+
 def velocity_on_map(fit, point, moved, seconds):
     """m/s on the map of a feet point that moved by `moved` pixels over `seconds` and ends at `point`, or None."""
     if fit is None or moved is None:
@@ -191,10 +223,20 @@ def clip_frame(run, camera, motion, number, teams, roles, settings, fps):
     people = [dict(id=int(r[1]), team=teams.get(int(r[1])), role=roles[int(r[1])], box=tuple(r[3:7]))
               for r in rows if int(r[1]) in roles]
     length, seconds = window_length(settings['window_s'], fps)
-    moved, reason = displacements(camera, motion, tracks, number, length)
+    relax = settings.get('velocity') or {}
+    windows = None
+    if relax.get('min_window_s') is None and not relax.get('max_missing'):
+        moved, reason = displacements(camera, motion, tracks, number, length)
+    else:
+        shortest = None if relax.get('min_window_s') is None else max(1, round(relax['min_window_s'] * fps))
+        moved, reason, windows = relaxed_displacements(camera, tracks, number, length, relax.get('max_missing') or 0,
+                                                       shortest)
     notes = [f'no movement: {reason}'] if reason else []
     frame = build_frame(number, people, best_ball(run['balls'], number, settings['ball_confidence']),
                         tuple(int(v) for v in run['shape']), settings, moved, seconds, notes)
+    if windows is not None:
+        for p in frame['players']:
+            p['velocity_window'] = round(windows[p['id']] / fps, 3) if p['velocity'] is not None else None
     return dict(frame, moved={int(k): v for k, v in moved.items()}, window=[number - length, number],
                 shape=[int(v) for v in run['shape']])
 

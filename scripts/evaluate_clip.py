@@ -39,6 +39,7 @@ from sports_analyzer.comparison import new_run_dir
 from sports_analyzer.dataset_preparation import git_state, sha256
 from sports_analyzer.depth_speed import status
 from sports_analyzer.movement import TEAMS, band, closing_down
+from sports_analyzer.stitch import relabel, stitch
 from sports_analyzer.tracking import match_boxes
 
 CODE = ('scripts/evaluate_clip.py', 'sports_analyzer/clip.py', 'sports_analyzer/ground.py',
@@ -267,16 +268,17 @@ def own_moment(end, rows, group, own, settings, labels, points, ahead, seconds, 
                           own=int(hit and frozenset((x, y)) in flags['own']),
                           annotated_velocity=int(all(theirs[k]['velocity'] is not None for k in key)),
                           annotated=int(key in flags['annotated'])))
-    found = [dict(method='own', **r) for r in flag_rows(flags['own'], mapping.get, people, truth, points, end, ahead,
-                                                        settings)]
-    found += [dict(method='annotated', **r) for r in flag_rows(flags['annotated'], lambda k: k, people, truth, points,
-                                                               end, ahead, settings)]
+    short = lambda k: int((mine[k].get('velocity_window') or 1.0) < 1.0)
+    found = [dict(method='own', short=max(short(r['a']), short(r['b'])), **r)
+             for r in flag_rows(flags['own'], mapping.get, people, truth, points, end, ahead, settings)]
+    found += [dict(method='annotated', short=0, **r) for r in flag_rows(flags['annotated'], lambda k: k, people, truth,
+                                                                        points, end, ahead, settings)]
     speeds = {s['track']: s['true'] for s in group}
     states = []
     for k, a in mapping.items():
         if people[a][0] in FIELD and math.isfinite(speeds.get(a, math.nan)):
             ours, theirs_v = mine[k]['velocity'], theirs[a]['velocity']
-            states.append(dict(end=end, track=a, own_track=k, true=speeds[a],
+            states.append(dict(end=end, track=a, own_track=k, true=speeds[a], window=mine[k].get('velocity_window'),
                                ours=math.hypot(*ours) if ours is not None else math.nan,
                                annotated=math.hypot(*theirs_v) if theirs_v is not None else math.nan))
     counts = dict(moments=1, own_players=len(own['players']), annotated_people=len(rows), matched=len(mapping),
@@ -286,7 +288,7 @@ def own_moment(end, rows, group, own, settings, labels, points, ahead, seconds, 
 
 def own_clip(job):
     """Own-tracks mode for one clip: the moments of evaluate_clip with our tracks, teams, map and flow velocity."""
-    clip, npz, clip_dir, samples, settings, setup, runs, threshold = job
+    clip, npz, clip_dir, samples, settings, setup, runs, threshold, stitching = job
     tracking, flow = Path(runs['tracking']), Path(runs['flow'])
     run, _, record, flow_record = check_runs(tracking, flow, clip)
     form, path, fps = clip_source(run, record, setup['teams_config'])
@@ -295,6 +297,12 @@ def own_clip(job):
                       balls=data['balls'] if 'balls' in data.files else np.empty((0, 6), np.float32))
     with np.load(flow / flow_record['file']) as data:
         camera, motion = data['camera'], data['motion']
+    joins = 0
+    if stitching:
+        keep = [int(k) for k, v in run['settings']['model_names'].items() if v in stitching['classes']]
+        mapping, links, _ = stitch(stored['tracks'], camera, motion, lambda wanted: images_of(form, path, set(wanted)),
+                                   fps, stitching['stitch'], setup['teams_config'], keep)
+        stored['tracks'], motion, joins = relabel(stored['tracks'], mapping), relabel(motion, mapping), len(links)
     roles, teams = track_teams(stored, run['settings']['model_names'], lambda wanted: images_of(form, path, wanted),
                                setup)
     with np.load(npz) as data:
@@ -305,7 +313,7 @@ def own_clip(job):
     for s in samples:
         by_end[s['end']].append(s)
     last = max(points) if points else 0
-    pairs, flags, states, counts, ends = [], [], [], Counter(), []
+    pairs, flags, states, counts, ends = [], [], [], Counter(joins=joins), []
     for end, group in sorted(by_end.items()):
         rows = boxes[boxes[:, 0] == end]
         if end + ahead > last or not len(rows):
@@ -348,12 +356,35 @@ def own_rows(pairs, flags, method):
                 **{f'out_{r}': reasons.get(r, 0) for r in REASONS})
 
 
-def own_state_rows(states, limits, column):
+def short_rows(flags):
+    """Our flags that use a velocity from a window shorter than one second, with their own precision."""
+    mine = [f for f in flags if f['method'] == 'own']
+    short = [f for f in mine if f['short']]
+    hits = sum(f['reason'] == 'in_set' and f['positive'] == 1 for f in short)
+    in_set = sum(f['reason'] == 'in_set' for f in short)
+    return dict(kind='own_short_flags', flagged=len(mine), short_flagged=len(short), short_in_set=in_set,
+                short_hits=hits, short_precision_in_set=share(hits, in_set),
+                short_precision_all=share(hits, len(short)))
+
+
+def judged_targets(row, states_row, goals, full):
+    """Targets C1 (coverage, at least), C2 (strict precision over the base rate, at least), C3 (recall, above)."""
+    values = dict(C1=row['opponents_share'], C2=row['lift_all'], C3=row['recall_all'])
+    out = {}
+    for key, value in values.items():
+        goal = goals[key]
+        ok = value >= goal['limit'] if goal['kind'] == 'min' else value > goal['limit']
+        out[key] = dict(goal, value=value, status=('met' if ok else 'missed') if full else 'not_measured')
+    out['no_velocity_share'] = states_row['no_velocity_share']
+    return out
+
+
+def own_state_rows(states, limits, column, sample='all'):
     """Band of our speed (column) against the band of the true speed for matched players with a true speed."""
     true = band(np.array([s['true'] for s in states], float), limits)
     ours = band(np.array([s[column] for s in states], float), limits)
     known = ours >= 0
-    return dict(kind='own_states', method=column, players=len(states), no_velocity=int((~known).sum()),
+    return dict(kind='own_states', method=column, sample=sample, players=len(states), no_velocity=int((~known).sum()),
                 no_velocity_share=share(int((~known).sum()), len(states)), with_velocity=int(known.sum()),
                 same=share(int((true[known] == ours[known]).sum()), int(known.sum())),
                 within_one=share(int((np.abs(true[known] - ours[known]) <= 1).sum()), int(known.sum())))
@@ -379,6 +410,11 @@ def own_main(args, config, start):
     name = own['dataset']
     dataset = config['datasets'][name]
     settings = dict(load_settings(config, ROOT), near_m=spec['near_m'])
+    settings['velocity'] = dict(settings['velocity'], **(own.get('velocity') or {}))
+    if args.min_window_s is not None or args.max_missing is not None:
+        settings['velocity'] = dict(settings['velocity'], **{k: v for k, v in (('min_window_s', args.min_window_s),
+                                                                               ('max_missing', args.max_missing))
+                                                             if v is not None})
     setup = dict(settings=settings, tracking_config=read_yaml(ROOT / config['tracking_config']),
                  teams_config=read_yaml(ROOT / config['teams_config']))
     samples_dir, depth = ROOT / spec['samples_run'], ROOT / config['datasets'][name]['depth_run']
@@ -390,12 +426,13 @@ def own_main(args, config, start):
         by_clip[s['clip']].append(s)
     clips = sorted(by_clip)[:args.limit] if args.limit else sorted(by_clip)
     runs = {k: str(ROOT / own[k]) for k in ('tracking', 'flow')}
+    stitching = read_yaml(ROOT / own['stitch_config']) if args.stitched else None
     jobs = [(c, str(files[c]), ROOT / config['datasets'][name]['path'] / c, by_clip[c], settings, setup, runs,
-             own['iou']) for c in clips]
+             own['iou'], stitching and dict(stitch=stitching['stitch'], classes=stitching['classes'])) for c in clips]
     target = new_run_dir(args.output or ROOT / spec['output'])
     old = ROOT / own['annotated_run']
-    manifest = dict(mode='own_tracks', settings=dict(frame=settings, evaluation=spec, target=config['targets']['B'],
-                                                     limit=args.limit),
+    manifest = dict(mode='own_tracks', stitched=stitching,
+                    settings=dict(frame=settings, evaluation=spec, target=config['targets']['B'], limit=args.limit),
                     complete=False, config=shown(args.config), config_sha256=sha256(args.config),
                     code_sha256={p: sha256(ROOT / p) for p in (*CODE, 'scripts/render_clip.py',
                                                                'scripts/analyze_clip.py', 'sports_analyzer/teams.py')},
@@ -437,9 +474,9 @@ def own_main(args, config, start):
         write_csv(target / 'pairs.csv', tidy(pairs), ['dataset', 'clip', 'end', 'a', 'b', 'gap', 'positive', 'own_a',
                                                       'own_b', *COVER, 'own', 'annotated_velocity', 'annotated'])
         write_csv(target / 'flags.csv', tidy(flags), ['dataset', 'clip', 'method', 'end', 'a', 'b', 'true_a',
-                                                      'true_b', 'reason', 'positive'])
+                                                      'true_b', 'reason', 'positive', 'short'])
         write_csv(target / 'states.csv', tidy(states), ['dataset', 'clip', 'end', 'track', 'own_track', 'true',
-                                                        'ours', 'annotated'])
+                                                        'window', 'ours', 'annotated'])
         counts = Counter()
         for r in results:
             counts.update(r['counts'])
@@ -447,7 +484,9 @@ def own_main(args, config, start):
         summary = [dict(kind='counts', dataset=name, clips=len(clips), **counts),
                    own_rows(pairs, flags, 'own'), own_rows(pairs, flags, 'annotated'), old_rows(old, moments),
                    own_state_rows(states, settings['limits'], 'ours'),
-                   own_state_rows(states, settings['limits'], 'annotated')]
+                   own_state_rows(states, settings['limits'], 'annotated'),
+                   own_state_rows([s for s in states if s['window'] is not None and s['window'] < 1.0],
+                                  settings['limits'], 'ours', 'short_window'), short_rows(flags)]
         goal = config['targets']['B']
         full = args.limit is None and len(clips) == len(by_clip)
         lift = summary[1]['lift_all'] if full else None
@@ -456,10 +495,13 @@ def own_main(args, config, start):
                                    base_rate=summary[1]['base_rate'], pairs=summary[1]['pairs']))
         summary.append(dict(kind='target', dataset=name, target='B', status=verdict['status'],
                             values=json.dumps(tidy(verdict['values']))))
+        checks = judged_targets(summary[1], summary[4], config['targets']['C'], full)
+        summary += [dict(kind='target', dataset=name, target=k, status=v['status'], values=json.dumps(tidy(v)))
+                    for k, v in checks.items() if k.startswith('C')]
         write_csv(target / 'summary.csv', tidy(summary), list(dict.fromkeys(k for r in summary for k in r)))
         for r in summary:
             print(json.dumps(tidy(r)), flush=True)
-        manifest.update(targets=dict(B=verdict, judged_on=name if full else None), counts=dict(counts),
+        manifest.update(targets=dict(B=verdict, **checks, judged_on=name if full else None), counts=dict(counts),
                         files={f: sha256(target / f) for f in ('pairs.csv', 'flags.csv', 'states.csv', 'summary.csv')},
                         clips=[dict(clip=r['clip'], pairs=len(r['pairs']), flags=len(r['flags']), **r['counts'])
                                for r in results])
@@ -472,6 +514,9 @@ def own_main(args, config, start):
                         finished_utc=datetime.now(timezone.utc).isoformat())
         manifest_path.write_text(json.dumps(tidy(manifest), indent=2), encoding='utf-8')
     print(f'Target B: {manifest["targets"]["B"]["status"]}', json.dumps(tidy(manifest['targets']['B']['values'])))
+    for key in ('C1', 'C2', 'C3'):
+        found = manifest['targets'].get(key) or {}
+        print(f'Target {key}: {found.get("status")}', json.dumps(tidy(found.get('value'))))
     print('Report:', shown(target), flush=True)
 
 
@@ -484,6 +529,12 @@ def main():
     parser.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument('--own-tracks', action='store_true',
                         help='our own stored tracking and flow runs against the truth on gsr_valid (own_tracks block)')
+    parser.add_argument('--stitched', action='store_true',
+                        help='with --own-tracks: join broken tracks first (stitch_config of the own_tracks block)')
+    parser.add_argument('--min-window-s', type=float,
+                        help='with --own-tracks: velocity window of tracks first boxed inside the second before')
+    parser.add_argument('--max-missing', type=int,
+                        help='with --own-tracks: frames without a box allowed inside the velocity window')
     args = parser.parse_args()
     if args.workers < 1 or args.limit is not None and args.limit < 1:
         parser.error('--workers and --limit must be at least 1')
@@ -493,6 +544,8 @@ def main():
         if args.datasets:
             parser.error('--own-tracks runs on the dataset of the own_tracks block only')
         return own_main(args, config, start)
+    if args.stitched or args.min_window_s is not None or args.max_missing is not None:
+        parser.error('--stitched, --min-window-s and --max-missing go with --own-tracks')
     spec = config['evaluation']
     names = args.datasets or list(config['datasets'])
     unknown = [n for n in names if n not in config['datasets']]
