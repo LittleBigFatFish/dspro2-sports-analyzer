@@ -195,12 +195,38 @@ candidate counts. Review their images and provide additional --ball-centre
 references before claiming window-wide false-positive counts. Check the 0.10
 control against the tracking export if its results shift.
 
-This is a diagnostic on one clip. Keep the baseline thresholds fixed until a
-separate clip with annotated control gives evidence for a change. Treat the
-smoke test as a successful export with quality failures in team separation and
-possession coverage. Use the experiment summary in the report after reviewing
-the lower-threshold outputs. Wider video acceptance and the Streamlit overlay
-remain follow-up work.
+### Measured result
+
+On 10 December 2026 the RTX 5070 sweep used Ultralytics 8.4.177 and PyTorch
+2.14.1+cu130. The detector code and config came from clean worktree commit
+c1dcda3, with the sweep script loaded from the Windows review checkout.
+The combined checkpoint SHA-256 was
+477bb7ee23c9c3d110891a02f18fb839eb6a04a1f23d4a25a0a4ff33c8f0dcd5.
+The video SHA-256 was
+b7a500bc4b2d674d4b0ee435b158ae3e910c9a2e446f744c9d0709a88d26f809.
+The three 0.10 boxes exactly matched the original tracking export in
+frame, coordinates and score.
+
+| Detector confidence | Ball found in frame 20 | False candidates in frame 20 | False candidates in frames 17–23 | Change versus 0.10 over frames 17–23 |
+| ---: | :--- | ---: | ---: | ---: |
+| 0.10 | No | 0 | 3 | 0 |
+| 0.05 | No | 0 | 6 | +3 |
+| 0.02 | No | 1 | 24 | +21 |
+| 0.01 | No | 6 | 62 | +59 |
+
+The run summary scored only frame 20. For the window-wide count, a subsequent
+visual review followed the same hand-held ball through all seven frames.
+Approximate centres in frame order 17–23 were (991, 435), (973, 437),
+(958, 434), (948, 439), (945, 439), (932, 444) and (933, 444) pixels. No
+prediction contained its frame's reference centre. The closest candidate
+centre was about 276 px away at the lowest threshold, well beyond the
+16 px matching tolerance. This supports the false candidate count for this
+scene.
+
+Keep the baseline thresholds fixed. This clip provides a documented detector
+miss and smoke-test evidence for the export, alongside the observed failures
+in team separation and possession coverage. Wider video acceptance requires
+a separate annotated clip. The Streamlit overlay remains follow-up work.
 
 ## GPU and laptop handoff
 
