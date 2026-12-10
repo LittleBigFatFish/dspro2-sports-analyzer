@@ -207,6 +207,29 @@ With our own tracks (`scripts/evaluate_clip.py --own-tracks`, GSR valid, stored 
 
 Target, fixed before the run: with every flag counted, right at least twice as often as the share of all pairs; met (5.2 times). Where our tracker sees both players with movement the rule is as good as with annotated tracks. The loss is coverage: only 55% of the pairs are fully seen, so half of the closing pairs are never candidates. Of the 208 flags outside the pair set, 72 are at another true distance, 46 are teammates in truth, 41 have a box without an annotated player.
 
+Velocity for young tracks. A track younger than one second had no velocity, which cost most of the coverage. On the tuning data a shorter window is still useful: with 0.4 s the position one second later is off by 1.35 m (1.0 s: 1.42 m, "stays": 2.22 m), the direction by 10 degrees instead of 7, the speed by 0.49 instead of 0.31 m/s (`scripts/evaluate_velocity_window.py`, 12 GSR train clips). The shortest window was set to 0.4 s with up to 2 missing frames, and the own-tracks benchmark was run once more with that one change:
+
+| GSR valid, own tracks | Full second only | At least 0.4 s |
+|---|---|---|
+| Pairs fully seen (matched, velocity, different teams) | 54.7% | 63.7% |
+| Players without a velocity | 10.9% | 4.0% |
+| Flagged pairs that are right, every flag counted | 31.3% | 30.5% |
+| Pairs found, of all that close | 18.6% | 22.0% |
+| Movement state, same band | 80.4% | 79.9% (70.8% for the short windows) |
+
+Targets fixed before the run: fully seen pairs at least 60%, flags still right at least twice as often as any pair, more pairs found than before; all met. The clip mode and the page use this setting.
+
+Joining broken tracks (`sports_analyzer/stitch.py`: time, camera-compensated position, box height, shirt colour, team, solved as an assignment) was tried on SoccerNet Tracking train against the annotated identities. Every setting joined the wrong players in 19 to 38% of the joins (limit 5%), so it is not used; it would not have helped the movement either, because a joined gap has no boxes.
+
+Ball through gaps (`sports_analyzer/ball_path.py`, `scripts/evaluate_ball_path.py`). In a clip the ball can be carried through frames where the detector misses it. Frames with the right ball holder, report sets run once:
+
+| | Best box (today) | Interpolated, gaps to 0.5 s | Path, gaps to 25 frames | Interpolated, gaps to 1.0 s |
+|---|---|---|---|---|
+| GSR valid: right holder / wrong balls | 5,552 / 2,195 | 7,017 / 4,385 | 7,624 / 5,407 | 7,723 / 6,131 |
+| SoccerNet Tracking test: right holder / wrong balls | 6,549 / 1,398 | 7,973 / 2,917 | 8,393 / 3,640 | 8,476 / 4,066 |
+
+The path (camera-compensated, with a jump limit) met three of its four targets: right holder +37% and +28%, right minus wrong holders +29% and +22%, better than the 0.5 s interpolation by 6% and 3%. It missed the fourth: wrong balls rose 2.5 and 2.6 times, the limit was 2. A ball filled across 11 to 25 frames is in the right place in 42%, across 1 or 2 frames in over 80%. The path is within 0.3% of plain interpolation over one second, so the camera compensation adds almost nothing. It is not used in the clip mode.
+
 Where it runs today from stored runs: GSR valid (58 clips, own tracks) and MultiSports val (132 clips). SoccerNet Tracking needs an optical flow run over its tracks. The Football Image Dataset and Soccana are single pictures (picture mode), SkillCorner has no video.
 
 ### Suggestions on our map against suggestions on true positions

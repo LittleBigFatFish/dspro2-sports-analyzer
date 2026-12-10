@@ -30,7 +30,7 @@ HOW_TO_READ = (
 CLIP_LIMITS = (
     'The accuracy numbers in docs/player-suggestions.md were measured with annotated boxes and tracks.',
     'With our own tracker, tracks break and a player can get a new tag.',
-    'Movement needs one unbroken second of track.',
+    'Movement needs at least 0.4 seconds of track.',
     'How long a link stays on screen is a display setting chosen by eye.',
     'There is no pitch position.',
     'Goalkeepers and striped shirts can land in the wrong team.',
@@ -40,7 +40,9 @@ CLIP_LIMITS = (
     'against 6% for any pair.',
     'With our own tracks, as on this page (SoccerNet GSR valid): 31% of the flagged pairs are right, '
     'counting every wrong team or wrong player as a miss, against 6% for any pair; '
-    '19% of the pairs that really close are found, because many players have no unbroken track.',
+    '22% of the pairs that really close are found, because not every pair is tracked with movement.',
+    'A player tracked for less than one second gets his movement from the time he has (at least 0.4 s); '
+    'that speed is rougher.',
 )
 
 
