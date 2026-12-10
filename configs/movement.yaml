@@ -1,0 +1,63 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Movement state of a player from its speed, and the next second from positions and velocities (clip only).
+# Settings are chosen on the tuning dataset only (the 12 gsr_train clips of configs/depth_speed.yaml).
+output: outputs/movement
+bands:
+  names: [standing_walking, jogging, running, high_speed, sprint]
+  # Speed bands in km/h of the FIFA World Cup 2018 and 2022 physical analyses (Biology of Sport, Setting the Benchmark).
+  limits_kmh: [7, 15, 20, 25]
+next:
+  horizon_s: 1.0
+  # Opponents within this distance (m) count as pressure; a definition, not tuned.
+  pressure_radius_m: 3.0
+evaluation:
+  # Benchmark 1: one row per player and one-second window of scripts/evaluate_depth_speed.py (report run).
+  speeds_run: outputs/depth_speed/20261210T141137408465Z
+  # 0-based columns of speeds.csv by position; its header repeats V1 and V2 (V1 at 29 and 32 hold the same values).
+  columns: {'true': 7, V0: 28, V1: 29, common: 37}
+  variants: [V0, V1]
+  # Benchmark 2: GSR labels have 25 frames per second; a clip with another rate stops the run.
+  frame_rate: 25
+  # Prediction origins every step frames, each with every lookback and the horizon inside the clip.
+  step: 5
+  lookbacks_s: [0.2, 0.4, 1.0]
+  # Pressure pairs: opponents within near_m now and outside the pressure radius.
+  near_m: 10.0
+  # Degraded velocity: speed error sd (m/s), about the optical flow error on gsr_train (V0 0.83, V1 0.76 RMSE).
+  speed_error_ms: 0.8
+  # Direction turned by these angles (degrees), sign random, on top of the speed error.
+  angle_errors_deg: [20, 45]
+  seed: 0
+  # The target is judged on this report dataset alone, with every clip in the run.
+  targets_on: gsr_valid
+# Frozen after tuning on gsr_train; a report run refuses to start while any value is null.
+chosen:
+  # Lowest median error after 1 s on the 12 gsr_train clips (m, 20,005 samples): 0.2 s 1.87, 0.4 s 1.56, 1.0 s 1.44.
+  lookback_s: 1.0
+datasets:
+  gsr_train:
+    title: SoccerNet GSR train
+    path: data/raw/sn_gsr_2025/train
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: train
+    use: tuning
+    # The 12 clips of the optical flow tuning.
+    clips: [SNGS-060, SNGS-061, SNGS-062, SNGS-063, SNGS-097, SNGS-098, SNGS-099, SNGS-100, SNGS-151, SNGS-152,
+            SNGS-153, SNGS-154]
+  gsr_valid:
+    title: SoccerNet GSR valid
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+  gsr_test:
+    title: SoccerNet GSR test
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
+# Fixed before any report run; the evaluation marks it as met, missed or not measured.
+targets:
+  A:
+    measure: Median position error after one second with the true velocity of the chosen lookback
+    target: lower than for "stays where it is"
