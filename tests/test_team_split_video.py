@@ -73,6 +73,21 @@ class VideoReadTest(unittest.TestCase):
 
 
 class ClipTest(unittest.TestCase):
+    def test_possession_joins_by_frame_and_uses_clip_local_team_labels(self):
+        players = [(1, (5, 10, 15, 30)), (2, (75, 10, 85, 30))]
+        tracks = rows(range(1, 7), players)
+        balls = np.array([[1, 8, 28, 12, 32, 0.9], [2, 8, 28, 12, 32, 0.9],
+                          [4, 39, 28, 43, 32, 0.9], [5, 78, 28, 82, 32, 0.9],
+                          [6, 78, 28, 82, 32, 0.9]], np.float32)
+        settings = dict(radius=0.5, hold=0.2, ball_confidence=0.25, ball_max_step_fraction=0.08)
+        result = video.possession_result(6, tracks, {1, 2}, {1: 0, 2: 1},
+                                         balls, (60, 100), 10, {'settings': settings})
+        self.assertEqual(result['team_tracks'], {'1': 'team_1', '2': 'team_2'})
+        self.assertEqual(result['frames_with_accepted_ball'], 4)
+        self.assertEqual([row['state'] for row in result['intervals']],
+                         ['team_1', 'unknown', 'team_2'])
+        self.assertEqual(result['coverage'], 4 / 6)
+
     def test_split_tracks_by_main_class(self):
         tracks = np.array([[1, 1, 0, 0, 0, 1, 1, 1], [2, 1, 0, 0, 0, 1, 1, 1], [3, 1, 2, 0, 0, 1, 1, 1],
                            [1, 2, 2, 0, 0, 1, 1, 1], [2, 2, 2, 0, 0, 1, 1, 1]], np.float32)

@@ -1,6 +1,7 @@
 """Team split per clip and per tracked player on video without team labels, with sheets for an eye check; no accuracy.
 
 Reads a run of scripts/run_tracking.py on a video dataset; CPU only, no model is loaded.
+An explicitly selected single-shot clip can also produce a possession estimate.
 """
 from argparse import ArgumentParser
 from collections import Counter
@@ -8,6 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import math
 import os
 import platform
 import random
@@ -25,6 +27,7 @@ from scripts.build_gsr_view import utc_folder, write_csv
 from scripts.check_team_split_stills import COLOURS, draw_sheet
 from scripts.evaluate_tracked_teams import by_frame
 from scripts.run_tracking import shown
+from sports_analyzer.analytics import feet, supported_ball_centres, video_possession
 from sports_analyzer.dataset_preparation import git_state, sha256
 from sports_analyzer.sportsaction import read_frames
 from sports_analyzer.teams import frame_positions, grass_hue, mark_outliers, outsider_teams, shirt_feature, \
@@ -148,11 +151,17 @@ def clip_sheet(images, tracks, labels, sheet, title):
 
 
 def process_clip(job):
-    record, run, step, teams_config, split_ids, threshold, sheet_job = job
+    record, run, step, teams_config, split_ids, threshold, sheet_job, *options = job
     npz, video = run / record['file'], ROOT / record['video']
     if sha256(npz) != record['sha256'] or sha256(video) != record['video_sha256']:
         raise ValueError(f'{record["clip"]}: tracks or video differ from the tracking run')
-    tracks = np.load(npz)['tracks']
+    possession = options[0] if options else None
+    with np.load(npz) as arrays:
+        tracks = arrays['tracks']
+        if possession:
+            if 'balls' not in arrays or 'shape' not in arrays:
+                raise ValueError(f'{record["clip"]}: tracking run has no ball boxes or frame shape')
+            balls, shape = arrays['balls'], arrays['shape']
     split = split_tracks(tracks, split_ids)
     wanted = feature_frames(tracks, step)
     chosen = sheet_frames(set(np.unique(tracks[:, 0]).astype(int).tolist()), record['frames'], sheet_job['positions']) \
@@ -162,6 +171,20 @@ def process_clip(job):
         raise ValueError(f'{record["clip"]}: {decoded} frames decoded, the tracking run has {record["frames"]}')
     features, assignment, marked, teams = video_split(tracks, split, images, step, teams_config)
     labels = track_labels(np.unique(tracks[:, 1].astype(int)).tolist(), split, features, teams)
+    if possession:
+        capture = cv2.VideoCapture(str(video))
+        try:
+            fps = capture.get(cv2.CAP_PROP_FPS)
+            if not capture.isOpened() or not math.isfinite(fps) or fps <= 0:
+                raise ValueError(f'{record["clip"]}: no usable source frame rate')
+        finally:
+            capture.release()
+        result = possession_result(record['frames'], tracks, split, labels, balls, shape, fps, possession)
+        result.update(clip=record['clip'], source_fps=fps,
+                      timebase='one-based source frame; time zero at first frame',
+                      scope='single-shot CFR video estimate; groups are clip-local',
+                      tracks_sha256=record['sha256'], settings=possession['settings'])
+        possession['file'].write_text(json.dumps(result, indent=2, allow_nan=False), encoding='utf-8')
     row = dict(video=record['clip'], source=record['game'], frames=record['frames'], split_tracks=len(split),
                featured_tracks=len(features), keeper_tracks=len(teams) - len(assignment),
                **clip_counts(tracks, labels, assignment, threshold), sampled=int(bool(sheet_job)))
@@ -170,6 +193,35 @@ def process_clip(job):
         if not cv2.imwrite(sheet_job['path'], drawn, [cv2.IMWRITE_JPEG_QUALITY, sheet_job['sheet']['jpeg_quality']]):
             raise OSError(f'could not write {sheet_job["path"]}')
     return row, chosen
+
+
+def possession_result(count, tracks, split, labels, balls, shape, fps, options):
+    settings = options['settings']
+    grouped_players = by_frame(tracks)
+    grouped_balls = by_frame(balls)
+    height, width = map(int, shape)
+    if height <= 0 or width <= 0 or not np.isfinite(balls).all() or not np.isfinite(tracks).all():
+        raise ValueError('Invalid track boxes, ball boxes or frame dimensions')
+    centres = supported_ball_centres(
+        [[(row[1:5], row[5]) for row in grouped_balls.get(f, ())]
+         for f in range(1, count + 1)],
+        settings['ball_confidence'], settings['ball_max_step_fraction'] * math.hypot(width, height))
+    team_names = {0: 'team_1', 1: 'team_2'}
+    frames = []
+    for f, ball in enumerate(centres, 1):
+        players = []
+        for row in grouped_players.get(f, ()):
+            track_id = int(row[1])
+            if track_id in split:
+                position, box_height = feet(row[3:7])
+                if box_height > 0:
+                    players.append(dict(id=track_id, role='player', position=position,
+                                        height=box_height, team=team_names.get(labels.get(track_id))))
+        frames.append(dict(frame=f, ball=ball, players=players))
+    result = video_possession(frames, fps, settings['radius'], settings['hold'])
+    result['team_tracks'] = {str(t): team_names.get(labels.get(t)) for t in sorted(split)}
+    result['frames_with_accepted_ball'] = sum(ball is not None for ball in centres)
+    return result
 
 
 def summarise(dataset, rows):
@@ -192,6 +244,7 @@ def main():
     parser.add_argument('--run', type=Path, help='tracking run folder; default run from the config')
     parser.add_argument('--output', type=Path, help='run folder root; default output from the config')
     parser.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    parser.add_argument('--possession-clip', help='Estimate possession for one reviewed single-shot CFR clip by clip id')
     args = parser.parse_args()
     start = time.perf_counter()
     config = yaml.safe_load(args.config.read_text(encoding='utf-8'))
@@ -209,6 +262,10 @@ def main():
     if len(split_ids) != len(scoring['split_classes']):
         raise ValueError(f'Split classes {scoring["split_classes"]} not all in the model classes {names}')
     records = [c for c in run_manifest['clips'] if c['dataset'] == dataset]
+    if args.possession_clip:
+        records = [r for r in records if r['clip'] == args.possession_clip]
+        if len(records) != 1:
+            raise ValueError(f'Expected exactly one clip named {args.possession_clip!r} in {dataset!r}')
     chosen = sample_clips([r['clip'] for r in records], config['sample']['clips'], config['sample']['seed'])
     target = utc_folder(args.output or ROOT / config['output'])
     (target / 'sheets').mkdir()
@@ -217,6 +274,16 @@ def main():
              dict(path=str(target / sheets[r['clip']]), positions=config['positions'], sheet=config['sheet'],
                   title=f'{chosen.index(r["clip"]) + 1:02d} {r["clip"]}') if r['clip'] in sheets else None)
             for r in records]
+    if args.possession_clip:
+        analytics_path = ROOT / 'configs/analytics.yaml'
+        image = yaml.safe_load(analytics_path.read_text(encoding='utf-8'))['image']
+        try:
+            settings = dict(radius=image['radius'], hold=image['hold'],
+                            ball_confidence=config['possession']['ball_confidence'],
+                            ball_max_step_fraction=config['possession']['ball_max_step_fraction'])
+        except KeyError as exc:
+            raise ValueError(f'{args.config}: missing possession setting {exc}') from exc
+        jobs = [(*jobs[0], dict(file=target / 'possession.json', settings=settings))]
     with ProcessPoolExecutor(args.workers) as pool:
         results = list(pool.map(process_clip, jobs))
     rows = [row for row, _ in results]
@@ -258,6 +325,10 @@ def main():
                     seconds=round(time.perf_counter() - start, 1), source=run_manifest['sources'][dataset],
                     credit=run_manifest.get('credit'),
                     files={n: sha256(target / n) for n in ('clips.csv', 'summary.csv', 'sample.csv')})
+    if args.possession_clip:
+        manifest['configs']['configs/analytics.yaml'] = sha256(analytics_path)
+        manifest['code_sha256']['sports_analyzer/analytics.py'] = sha256(ROOT / 'sports_analyzer/analytics.py')
+        manifest['files']['possession.json'] = sha256(target / 'possession.json')
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     print(json.dumps(summary), flush=True)
     print('Report:', shown(target))
