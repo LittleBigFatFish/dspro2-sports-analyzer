@@ -151,6 +151,57 @@ The export separates explainable free-ball estimates from unknown observations.
   qualitative notes in the handoff. Restricted video, visualisations that
   reproduce footage, raw datasets and checkpoints stay at the source.
 
+## Hofer smoke-test outcome and confidence ablation
+
+The RTX 5070 run processed all 383 frames at 63.6 processed FPS. Track boxes
+with a team label accounted for 73.04% of all predicted track boxes. Review of
+frames 20, 192 and 364 showed both kit colours in the predicted groups. The
+warning flag checks the group-size imbalance. It did not fire on this clip.
+
+The possession export contains 345 unknown frames, 38 free frames and zero
+frames assigned to either team. All 383 states and 54 accepted ball observations
+were reproduced from the checksummed tracking export. The longest eligible hold
+was two frames on track 4, below the required 18 frames. In frame 20, track 6
+has a team label and visibly holds the ball. The detector exported no ball
+candidate at confidence 0.10 in frames 19–24. Without an observation, distance
+and hold rules cannot assign possession in that frame.
+
+To test the detector floor, run the sweep on the same 1080p60 copy and combined
+checkpoint. From the repository root, activate the existing CUDA environment and
+set VIDEO to the absolute path of the review copy. Use a new output path:
+
+```bash
+training_run="$HOME/projects/dspro2-training/outputs/training/20261122T001834433305Z"
+mkdir -p "$PWD/outputs"
+output=$(mktemp -d "$PWD/outputs/hofer-confidence.XXXXXX")
+python -m scripts.sweep_ball_confidence \
+  --video "$VIDEO" \
+  --weights "$training_run/weights/best.pt" \
+  --weights-manifest "$training_run/manifest.json" \
+  --frames 17 23 --ball-centre 20 948 439 16 \
+  --output "$output/results"
+```
+
+
+The sweep performs fresh inference at 0.10,
+0.05, 0.02 and 0.01. It keeps the tracking configuration's model input size,
+class filter, head setting and original batch boundaries. It writes
+summary.json, candidates.csv and frame overlays. The approximate manual centre
+in frame 20 uses the visible ball by the keeper's gloves. The 16 px tolerance
+accounts for partial occlusion and manual placement. At most one candidate
+within the tolerance counts as the ball. Extra predictions in that frame count
+as false candidates under this criterion. The other six frames contribute
+candidate counts. Review their images and provide additional --ball-centre
+references before claiming window-wide false-positive counts. Check the 0.10
+control against the tracking export if its results shift.
+
+This is a diagnostic on one clip. Keep the baseline thresholds fixed until a
+separate clip with annotated control gives evidence for a change. Treat the
+smoke test as a successful export with quality failures in team separation and
+possession coverage. Use the experiment summary in the report after reviewing
+the lower-threshold outputs. Wider video acceptance and the Streamlit overlay
+remain follow-up work.
+
 ## GPU and laptop handoff
 
 We prioritise the real-clip possession check, then identify any missing
