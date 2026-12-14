@@ -8,8 +8,6 @@ import math
 
 from sports_analyzer import analytics
 
-FEATURES = ('distance', 'lane', 'room')
-
 
 def holder(frame, settings, mode='pitch'):
     """Ball holder by analytics.holder with a settings block of configs/analytics.yaml (pitch or image)."""

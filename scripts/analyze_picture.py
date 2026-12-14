@@ -183,11 +183,10 @@ def stored_kinds(record, frame, texts, links, suggest, settings):
         return {int(k): str(v) for k, v in record['kinds'].items()}, 'stored'
     if record.get('texts_from') != 'suggestions' or not suggest:
         return None, 'none: texts not from the suggestions'
-    result = suggest(frame, settings)
-    again = [(int(a), int(b), str(k)) for a, b, k in result['links']]
-    if {int(k): str(v) for k, v in result['texts'].items()} != texts or again != links:
+    again_texts, again_links, kinds, _ = texts_for(frame, suggest, settings, None)
+    if again_texts != texts or again_links != links:
         return None, 'none: the suggestions now give other texts or links'
-    return {int(k): str(v['kind']) for k, v in result['players'].items()}, 'suggestions again, same texts and links'
+    return kinds, 'suggestions again, same texts and links'
 
 
 def redraw(args, config, start):

@@ -114,7 +114,7 @@ def nearest_opponent(frame, player):
         return None
     x, y = player['position']
     found = [(math.hypot(p['position'][0] - x, p['position'][1] - y), p['id']) for p in opponents(frame, player)]
-    return (min(found)[1], min(found)[0]) if found else None
+    return min(found)[::-1] if found else None
 
 
 def basic_texts(frame, radius):
@@ -131,8 +131,9 @@ def basic_texts(frame, radius):
             parts.append('not on the map')
         elif near:
             parts.append(f'nearest opponent P{near[0]} at {near[1]:.1f} m')
-            if frozenset((p['id'], near[0])) not in pairs:
-                pairs.add(frozenset((p['id'], near[0])))
+            pair = frozenset((p['id'], near[0]))
+            if pair not in pairs:
+                pairs.add(pair)
                 links.append((p['id'], near[0], 'nearest'))
         texts[p['id']] = ', '.join(parts)
     return dict(texts=texts, links=links)
@@ -355,9 +356,9 @@ def draw_picture(image, frame, links, style, root=Path('.'), holder=None):
         x1, y1, x2, y2 = boxes[holder]
         cv2.rectangle(canvas, (x1 - 2 * line, y1 - 2 * line), (x2 + 2 * line, y2 + 2 * line), tuple(colours['ball']),
                       2 * line, cv2.LINE_AA)
-    for a, b, kind in links:
-        if a in boxes and b in boxes:
-            connect(canvas, *(tuple(int(round(v)) for v in feet(boxes[i])[0]) for i in (a, b)), kind, style, line)
+    shown = [l for l in links if l[0] in boxes and l[1] in boxes]
+    for a, b, kind in shown:
+        connect(canvas, *(tuple(int(round(v)) for v in feet(boxes[i])[0]) for i in (a, b)), kind, style, line)
     blocked = []
     if frame['ball_box']:
         x1, y1, x2, y2 = (v * factor for v in frame['ball_box'])
@@ -369,9 +370,7 @@ def draw_picture(image, frame, links, style, root=Path('.'), holder=None):
     write(canvas, tags(canvas, [f'P{i} ball' if i == holder else f'P{i}' for i in ids], [boxes[i] for i in ids],
                        (0, 0, canvas.shape[1], canvas.shape[0]), blocked, ids.index(holder) if holder in ids else None,
                        size, line, path, shades, shades), path)
-    band = legend_band(frame, canvas.shape[1], size, style, path, link_kinds([l for l in links if l[0] in boxes and
-                                                                               l[1] in boxes], style),
-                       holder in boxes, line)
+    band = legend_band(frame, canvas.shape[1], size, style, path, link_kinds(shown, style), holder in boxes, line)
     return np.vstack([canvas, band])
 
 

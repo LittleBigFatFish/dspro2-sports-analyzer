@@ -257,7 +257,7 @@ def drawing_frame(frame, texts, links):
 def holder_kinds(result, number):
     """Ball holder and {id: kind} of a suggestion result in the ids of the drawing frame."""
     holder = result['holder']
-    return (number[holder] if holder in number else None), {number[k]: v['kind'] for k, v in result['players'].items()}
+    return number.get(holder), {number[k]: v['kind'] for k, v in result['players'].items()}
 
 
 def map_view(frame, style, root=Path('.')):
@@ -314,8 +314,9 @@ def overlay_map(canvas, frame, style, extra, limits, horizon, root=Path('.')):
     if to_px is None:
         return canvas
     line = max(2, round(max(canvas.shape[:2]) * style['line_per_1000'] / 1000))
-    ahead = next_positions(dict(frame, players=moving(frame, limits)), horizon)
-    for p in moving(frame, limits):
+    movers = moving(frame, limits)
+    ahead = next_positions(dict(frame, players=movers), horizon)
+    for p in movers:
         start, end = to_px(p['position']), to_px(ahead[p['id']])
         faint_dot(canvas, end, max(6, line * 3), tuple(extra['predicted']), extra['predicted_share'])
         edged_arrow(canvas, start, end, tuple(extra['arrow']), line)
