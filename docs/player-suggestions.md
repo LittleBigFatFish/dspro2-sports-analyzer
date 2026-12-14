@@ -47,6 +47,9 @@ python scripts/analyze_picture.py --redraw outputs/picture/<run>
 python scripts/analyze_clip.py --tracking outputs/tracking/<run> --flow outputs/flow/<run> --clip <name> --every 4
 python scripts/evaluate_clip.py
 python scripts/evaluate_picture_chain.py
+python scripts/evaluate_space.py --part passes --tune
+python scripts/evaluate_space.py --part passes
+python scripts/evaluate_space.py --part map
 python scripts/evaluate_ground.py --tune
 python scripts/evaluate_ground.py
 python scripts/evaluate_situation.py --positions noise
@@ -232,6 +235,37 @@ The path (camera-compensated, with a jump limit) met three of its four targets: 
 
 Where it runs today from stored runs: GSR valid (58 clips, own tracks) and MultiSports val (132 clips). SoccerNet Tracking needs an optical flow run over its tracks. The Football Image Dataset and Soccana are single pictures (picture mode), SkillCorner has no video.
 
+### Space control map
+
+`sports_analyzer/space.py` colours the ground by the team that is there first. Time of one player to a spot: he keeps his velocity for a reaction time of 0.7 s, then runs straight at 6.5 m/s. A spot belongs to the team whose fastest player needs less time; it is contested when the two teams are within 0.3 s. In one picture there are no velocities, so the map is by distance only. It is drawn behind the top-down view of the slide, the clip slide and the clip video, with the share of the visible space per team.
+
+Check on real passes (`scripts/evaluate_space.py --part passes`, SkillCorner, true positions, velocities from the tracking over the second before). At the moment of a pass the map is read at one spot, and its time margin for the passer's team is scored by how well it separates completed from failed passes (AUC: 0.5 is chance, 1 is perfect). SkillCorner gives no end point of a pass, so four spots are used. The reaction time was tuned on the 12 tune matches; the 8 held-out matches were run once, with the targets fixed before.
+
+| Spot (8 held-out matches, 6,041 passes, 81% completed) | With velocities | By distance only | Difference |
+|---|---|---|---|
+| Target moved by his own velocity over the flight time (known at the pass) | 0.825 | 0.810 | +0.015 [0.011, 0.019] |
+| Target where he really is after the flight time | 0.854 | 0.847 | +0.006 [0.003, 0.010] |
+| Target where he stands at the pass | 0.738 | 0.784 | -0.045 [-0.053, -0.039] |
+| Target when the next possession starts | 0.868 | 0.856 | +0.012 [0.007, 0.016] |
+
+The flight time is the pass distance divided by 11.1 m/s (the median ball speed of completed tune passes), at most 3 s. The plain baseline, the distance of the nearest opponent to the target at the pass, reaches 0.784.
+
+- Targets, on the first spot: the map with velocities at least as good as by distance, with the whole interval over matches above zero, and more completed passes ending in the passer's own space (88.4% against 79.4%). All met.
+- Velocities help where the receiver is heading and hurt where he stands: with velocities the map moves a running player off his own spot.
+- The last spot is not a fair test on its own. The time until the next possession knows the outcome (interceptions come early, balls out of play late): that time alone reaches an AUC of 0.75. It is listed because it was the first spot tried.
+- Passes into space the map gives to the passer's team arrive in 89%, into the other team's space in 33%, into contested space in 51% (first spot, with velocities).
+
+Check on our own positions (`--part map`): the map from the annotated boxes through our ground map with optical flow velocities against the map from the true positions and velocities, on spots every metre inside the players' bounding box.
+
+| | GSR valid (1,584 moments) | GSR test (1,292 moments) |
+|---|---|---|
+| Same owner (team, team or contested) | 83.8% | 79.4% |
+| Always the team with more players | 41.6% | 41.3% |
+| Same owner where neither map says contested | 98.7% | 97.5% |
+| Share of the space per team, off by | 0.032 | 0.044 |
+
+Targets on GSR valid: same owner at least 75% and at least 1.5 times the baseline, at least 95% where neither says contested, share off by at most 0.05; all met. Our map is turned onto the true positions before comparing, and boxes and teams are the annotated ones, so this is an upper limit for the page.
+
 ### Suggestions on our map against suggestions on true positions
 
 Same rules, once on the true positions and once on the ground map of the annotated boxes.
@@ -316,6 +350,7 @@ Football Image Dataset, 100 validation pictures, own detector and team split: si
 ## Limits
 
 - Only the players in the picture count. "Free" means free among the visible players.
+- The space control map counts only visible players too: with three players of one team in the picture it gives most of the space to the other team. With movement a large part of the map is contested (about a third to a half).
 - There is no pitch position: no zones, no offside line, no direction of attack, and the rules do not know where the pitch ends.
 - The distance into the picture rests on one assumed camera distance. Pictures taken from much nearer or farther are stretched or squeezed along that axis.
 - The ball is placed on the ground. A ball in the air lands too far away on the map, and no holder is found.
