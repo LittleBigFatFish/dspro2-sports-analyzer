@@ -230,6 +230,18 @@ Ball through gaps (`sports_analyzer/ball_path.py`, `scripts/evaluate_ball_path.p
 
 The path (camera-compensated, with a jump limit) met three of its four targets: right holder +37% and +28%, right minus wrong holders +29% and +22%, better than the 0.5 s interpolation by 6% and 3%. It missed the fourth: wrong balls rose 2.5 and 2.6 times, the limit was 2. A ball filled across 11 to 25 frames is in the right place in 42%, across 1 or 2 frames in over 80%. The path is within 0.3% of plain interpolation over one second, so the camera compensation adds almost nothing. It is not used in the clip mode.
 
+Possession and pass counts over a clip (`sports_analyzer/possession.py`, `scripts/run_possession.py`): the share of time each team is the last ball holder and the passes between teammates, from our tracks, teams and ball boxes, against the same rule on the annotated boxes. Run once on the report sets:
+
+| | Tracking train (tuning) | GSR valid | Tracking test |
+|---|---|---|---|
+| Clips with the share within 10 points | 55% (29 of 53) | 28% (15 of 54) | 55% (26 of 47) |
+| Same for a 50:50 guess | 17% | 22% | 15% |
+| Our passes of the reference passes | 91 of 125 | 69 of 120 | 94 of 116 |
+| Clips with the pass count within 1 | 74% | 64% | 77% |
+| Same for a fixed guess of 2 passes | 70% | 67% | 59% |
+
+Target on GSR valid: share within 10 points in 70% of the clips, missed. On GSR valid the ball box is there in 57% of the frames (train 69%), and a 30 second clip has only 3 to 7 possessions: one missed short possession or one holder with the wrong team is carried on for hundreds of frames. On true positions the same rule works (`scripts/evaluate_skillcorner.py`), so the limit is the ball and single team errors, not the rule. Possession is not shown on the page.
+
 Where it runs today from stored runs: GSR valid (58 clips, own tracks) and MultiSports val (132 clips). SoccerNet Tracking needs an optical flow run over its tracks. The Football Image Dataset and Soccana are single pictures (picture mode), SkillCorner has no video.
 
 ### Suggestions on our map against suggestions on true positions
