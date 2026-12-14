@@ -214,10 +214,10 @@ def add_movement(frame, settings, out, people):
             out[key]['text'] += f'; {settings["states"].get(state, state.replace("_", " "))}'
             out[key]['state'] = state
     for item in movement.closing_down(frame, m['horizon'], m['radius']):
-        if item['target'] in out:
-            out[item['target']]['text'] += f'; {tag(people[item["presser"]])} closes you down in ' \
-                                           f'{item["time_to_reach"]:.1f} s'
-            out[item['target']].setdefault('closed_by', []).append(item['presser'])
+        target = out.get(item['target'])
+        if target is not None:
+            target['text'] += f'; {tag(people[item["presser"]])} closes you down in {item["time_to_reach"]:.1f} s'
+            target.setdefault('closed_by', []).append(item['presser'])
 
 
 def suggest(frame, settings):
@@ -229,7 +229,7 @@ def suggest(frame, settings):
     people = {p['id']: p for p in frame['players']}
     sits = rules.player_situations(frame, settings['situation'])
     who, notes = find_holder(frame, settings, sits, people)
-    out, links = {p['id']: entry('none', why_not(p)) for p in frame['players'] if why_not(p)}, []
+    out, links = {p['id']: entry('none', why) for p in frame['players'] if (why := why_not(p))}, []
     if who is None:
         out.update({k: label_entry(s, people, settings['situation']) for k, s in sits.items()})
     else:

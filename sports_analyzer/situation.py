@@ -84,10 +84,9 @@ def unmarked(situations, team=None):
 
 def attacking(frame, radius):
     """Team of the ball holder (analytics.holder within `radius` metres); None without one."""
-    if frame.get('ball') is None:
+    if frame.get('ball') is None or (found := holder(frame, radius)) is None:
         return None
-    found = holder(frame, radius)
-    return next((p['team'] for p in frame['players'] if found is not None and p['id'] == found), None)
+    return next((p['team'] for p in frame['players'] if p['id'] == found), None)
 
 
 def around_ball(frame, radius):
@@ -155,8 +154,9 @@ def compare(truth, other, max_angle=45.0):
             counts['nearest_same'] += a['nearest'] == b['nearest']
         counts['pressure_same'] += a['pressure'] == b['pressure']
         counts['pressure_within1'] += abs(a['pressure'] - b['pressure']) <= 1
-        counts['space_same'] += space_state(a) == space_state(b)
-        if space_state(a) == space_state(b) == 'move':
+        state_a, state_b = space_state(a), space_state(b)
+        counts['space_same'] += state_a == state_b
+        if state_a == state_b == 'move':
             counts['direction_n'] += 1
             counts['direction_same'] += angle(a['space'], b['space']) <= max_angle
     if truth['attacking'] is not None:
