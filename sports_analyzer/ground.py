@@ -198,8 +198,9 @@ def nearest_opponents(positions, teams):
     positions, teams = np.asarray(positions, float).reshape(-1, 2), np.asarray(teams, object)
     index, distance = np.full(len(teams), -1), np.full(len(teams), math.nan)
     for i, team in enumerate(teams):
-        others = np.flatnonzero((teams != team) & np.isin(teams, ('left', 'right'))) if team in ('left', 'right') \
-            else []
+        if team not in ('left', 'right'):
+            continue
+        others = np.flatnonzero((teams != team) & np.isin(teams, ('left', 'right')))
         if len(others):
             d = np.linalg.norm(positions[others] - positions[i], axis=1)
             index[i], distance[i] = others[d.argmin()], d.min()

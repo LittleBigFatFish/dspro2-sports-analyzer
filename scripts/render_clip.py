@@ -147,8 +147,8 @@ def map_room(box, video):
 def draw_boxes(canvas, m, origin, shape, factor, style, video, plain):
     """Boxes, tags, ball, holder, links and movement arrows on the fitted picture; text items for write."""
     (ox, oy), colours, size = origin, style['colours'], video['tag_size']
-    line, frame, full = 2, m['frame'], canvas
-    canvas = full[oy:oy + shape[0], ox:ox + shape[1]]
+    line, frame = 2, m['frame']
+    canvas = canvas[oy:oy + shape[0], ox:ox + shape[1]]
     at = lambda x, y: (int(x * factor), int(y * factor))
     boxes = {p['id']: (at(*p['box'][:2]), at(*p['box'][2:])) for p in frame['players']}
     for p in frame['players']:
@@ -411,7 +411,7 @@ def main():
     names = run['settings']['model_names']
     roles, teams = track_teams(stored, names, lambda wanted: images_of(form, path, wanted), setup)
     made = clip_items(stored, camera, motion, numbers, fps, args.every, roles, teams, setup)
-    teams, tags, shots, scale = made['teams'], made['tags'], made['shots'], made['scale']
+    tags, shots, scale = made['tags'], made['shots'], made['scale']
     source = run['sources'][record['dataset']]
     credit = f'{source.get("name") or source.get("title")}; {config["drawing"]["credit"]}'
     target = new_run_dir(args.output or ROOT / video['output'])
