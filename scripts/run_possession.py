@@ -207,13 +207,13 @@ def target_block(rows, targets, specs, root=ROOT, configured=True):
     lister = soccernet.clip_dirs if spec['format'] == 'tracking' else gsr.clip_dirs
     # The dataset folder is listed only when the run holds clips of it.
     complete = bool(part) and {r['clip'] for r in part} == {p.name for p in lister(root / spec['path'])}
-    summary, passes = share_summary(part, targets), pass_summary(part, targets)
-    return dict(targets, use=spec['use'], clips=len(part), complete=complete, ball_min_score_from_config=configured,
-                summary=summary, status=target_status(summary, targets, complete and configured, spec['use']),
-                pass_summary=passes,
-                pass_status=target_status(passes, targets, complete and configured, spec['use'], 'pass_min_clips'),
-                pass_within_one_status=target_status(passes, targets, complete and configured, spec['use'],
-                                                     'pass_within_one_min_clips', 'share_within_one'))
+    summary, passes, use = share_summary(part, targets), pass_summary(part, targets), spec['use']
+    measured = complete and configured
+    return dict(targets, use=use, clips=len(part), complete=complete, ball_min_score_from_config=configured,
+                summary=summary, status=target_status(summary, targets, measured, use), pass_summary=passes,
+                pass_status=target_status(passes, targets, measured, use, 'pass_min_clips'),
+                pass_within_one_status=target_status(passes, targets, measured, use, 'pass_within_one_min_clips',
+                                                     'share_within_one'))
 
 
 def selected(records, names, clips, limit):
@@ -348,9 +348,10 @@ def main():
                      pass_target_status=targets['pass_status'] if on else '',
                      pass_within_one_target_status=targets['pass_within_one_status'] if on else '')
         write_csv(target / 'clips.csv', [rounded(r) for r in rows], IDENTITY + list(CLIP_COLUMNS))
-        write_csv(target / 'summary.csv', [rounded(s) for s in summary], SUMMARY_COLUMNS)
+        summary = [rounded(s) for s in summary]
+        write_csv(target / 'summary.csv', summary, SUMMARY_COLUMNS)
         for s in summary:
-            print(s['dataset'], s['use'], json.dumps({k: rounded(s)[k] for k in (
+            print(s['dataset'], s['use'], json.dumps({k: s[k] for k in (
                 'clips', 'judged', 'ball_share_inside', 'frame_agreement', 'coverage', 'last_holder_share_within',
                 'last_holder_constant_share_within', 'last_holder_mean_difference', 'pass_judged', 'pass_share_within',
                 'pass_share_within_one', 'pass_count_ratio')}), flush=True)

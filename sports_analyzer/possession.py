@@ -62,8 +62,9 @@ def track_people(tracks, split, teams):
     """
     people = defaultdict(list)
     for frame, track, _, x1, y1, x2, y2, _ in np.asarray(tracks, float).reshape(-1, 8).tolist():
-        if int(track) in split and x2 > x1 and y2 > y1:
-            people[int(frame)].append((int(track), teams.get(int(track)), 'player', (x1, y1, x2, y2)))
+        track = int(track)
+        if track in split and x2 > x1 and y2 > y1:
+            people[int(frame)].append((track, teams.get(track), 'player', (x1, y1, x2, y2)))
     return dict(people)
 
 
@@ -214,7 +215,8 @@ def clip_measures(ours, reference, chosen, annotated, labelled, config):
                     f'constant_{v}_difference': None if a is None else abs(constant - a)})
     reason = not_judged(row, config['min_reference_frames'])
     row.update(judged=not reason, not_judged_reason=reason)
-    return {k: dict(row, **pass_compare(row))[k] for k in CLIP_COLUMNS}
+    row.update(pass_compare(row))
+    return {k: row[k] for k in CLIP_COLUMNS}
 
 
 def pooled(rows):
