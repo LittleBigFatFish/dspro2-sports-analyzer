@@ -6,10 +6,11 @@ import numpy as np
 import yaml
 
 from sports_analyzer import ground
-from sports_analyzer.clip import (best_ball, build_frame, clip_map, clip_slide, displacements, drawing_frame,
-                                  holder_kinds, load_settings, map_view, move_key, overlay_map, track_roles,
-                                  velocity_on_map, window_length, window_state)
+from sports_analyzer.clip import (best_ball, build_frame, clip_map, clip_picture, clip_slide, displacements,
+                                  drawing_frame, holder_kinds, load_settings, map_view, move_key, overlay_map,
+                                  track_roles, velocity_on_map, window_length, window_state)
 from sports_analyzer.flow import CAMERA_COLUMNS, MOTION_COLUMNS
+from sports_analyzer.picture import colour, draw_map, fit, space_of, space_tones, space_words
 from sports_analyzer.suggestions import load_settings as suggestion_settings, suggest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -192,6 +193,56 @@ class DrawingTests(unittest.TestCase):
         slide = clip_slide(image, frame, shown, texts, links, style, extra, SETTINGS, {k: 'keep_shape' for k in texts},
                            1, 'title', 'credit', ROOT)
         self.assertEqual(slide.shape, (style['slide']['height'], style['slide']['width'], 3))
+
+
+class SpaceTests(unittest.TestCase):
+    def setUp(self):
+        self.style = yaml.safe_load((ROOT / 'configs/picture.yaml').read_text(encoding='utf-8'))['drawing']
+        self.extra = CONFIG['drawing']
+        self.frame = dict(build_frame(26, people(), (950, 690, 960, 700), SHAPE, SETTINGS, {12: (200.0, 0.0)}, 1.0),
+                          moved={12: (200.0, 0.0)}, shape=list(SHAPE))
+        self.shown, self.texts, self.links = drawing_frame(self.frame, {p['id']: 'keep the shape'
+                                                                        for p in self.frame['players']}, [])
+        self.image = np.full(SHAPE + (3,), 90, np.uint8)
+
+    def slide(self, style):
+        return clip_slide(self.image, self.frame, self.shown, self.texts, self.links, style, self.extra, SETTINGS,
+                          None, 1, 'title', 'credit', ROOT)
+
+    def test_overlay_follows_the_map_with_the_space_line(self):
+        to_px = map_view(self.shown, self.style, ROOT)
+        drawn = draw_map(self.shown, [], self.style, ROOT, None, True)
+        for p in self.shown['players']:
+            x, y = to_px(p['position'])
+            self.assertEqual(tuple(drawn[y, x]), colour(p, self.style['colours']), p['id'])
+
+    def test_off_as_before_and_on_changes_only_the_map(self):
+        before = {k: v for k, v in self.style.items() if not k.startswith('space')}
+        off = self.slide(dict(self.style, space=False))
+        self.assertTrue(np.array_equal(off, self.slide(before)))
+        self.assertTrue(np.array_equal(
+            clip_map(self.frame, self.shown, self.links, before, self.extra, SETTINGS, ROOT, 1),
+            clip_map(self.frame, self.shown, self.links, dict(self.style, space=False), self.extra, SETTINGS, ROOT,
+                     1)))
+        on, slide = self.slide(self.style), self.style['slide']
+        top = slide['margin'] + int(1.5 * slide['title_size'])
+        bottom = slide['height'] - slide['margin'] - int(1.5 * slide['credit_size'])
+        picture = fit(clip_picture(self.image, self.frame, self.shown, self.links, self.style, self.extra,
+                                   SETTINGS['limits'], ROOT, 1),
+                      int(slide['width'] * slide['left']) - slide['margin'], bottom - top)
+        ys, xs = np.nonzero((on != off).any(2))
+        self.assertGreater(len(ys), 0)
+        self.assertTrue(ys.min() >= top and ys.max() < top + int((bottom - top) * slide['map_share']))
+        self.assertGreaterEqual(xs.min(), 2 * slide['margin'] + picture.shape[1])
+        self.assertGreater(int((on == space_tones(self.style)['right']).all(2).sum()), 1000)
+
+    def test_clip_map_uses_the_velocities(self):
+        found = space_of(self.shown, self.style, ROOT, True)
+        self.assertTrue(found['moving'])
+        self.assertIn('with movement', space_words(found)[-1][1])
+        moved = next(p for p in self.shown['players'] if p['velocity'] is not None)
+        still = dict(self.shown, players=[dict(p, velocity=None) if p is moved else p for p in self.shown['players']])
+        self.assertFalse(np.array_equal(found['owner'], space_of(still, self.style, ROOT, True)['owner']))
 
 
 if __name__ == '__main__':

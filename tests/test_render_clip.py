@@ -5,10 +5,12 @@ import unittest
 import numpy as np
 import yaml
 
-from scripts.render_clip import belongs, frames_wanted, layout, map_room, panel_lines, shots_of
+from scripts.render_clip import (belongs, display_setup, draw_map, frames_wanted, layout, map_room, panel_lines,
+                                 render, shots_of)
 from sports_analyzer.clip import (anchor_centres, hold, hold_one, map_scale, median_spread, retag, rolling,
                                   stable_tags)
 from sports_analyzer.flow import CAMERA_COLUMNS
+from sports_analyzer.picture import space_tones
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = yaml.safe_load((ROOT / 'configs/clip.yaml').read_text(encoding='utf-8'))
@@ -125,6 +127,66 @@ class ClipTests(unittest.TestCase):
         self.assertIn('free attackers (left): 2', lines[2])
         self.assertEqual(lines[3], 'Moving: jogging 2')
         self.assertIn('camera cut', panel_lines(m, VIDEO, True)[0])
+
+
+def moment(teams=('left', 'right')):
+    """One rendered item: four players of the given teams around the centre, one moving, a referee, no ball."""
+    spots = [(-8.0, 0.0), (8.0, 2.0), (-2.0, 9.0), (3.0, -7.0)]
+    players = [dict(id=k, tag=f'P{k}', team=teams[k % len(teams)], role='player', position=xy,
+                    velocity=(2.0, 0.0) if k == 1 else (0.0, 0.0), box=(100 * k, 300, 100 * k + 40, 400))
+               for k, xy in enumerate(spots, 1)]
+    players.append(dict(id=9, tag='P9', team=None, role='referee', position=(0.0, 0.0), velocity=None,
+                        box=(600, 300, 640, 400)))
+    frame = dict(frame=26, ball=None, ball_box=None, ground_map=True, notes=[], players=players)
+    counts = dict(pressure=Counter(), free=Counter(), side=None, states=Counter())
+    return dict(frame=frame, links=[], moving={1}, velocity={p['id']: p['velocity'] for p in players},
+                moved={1: (20.0, 0.0)}, holder=None, holder_text=None, counts=counts)
+
+
+class SpaceTests(unittest.TestCase):
+    def setUp(self):
+        self.setup = display_setup(ROOT / 'configs/clip.yaml')
+        self.video, self.style = self.setup['video'], self.setup['style']
+        self.off = dict(self.video, space=False)
+
+    def frame(self, video, m=None):
+        image = np.full((720, 1280, 3), 90, np.uint8)
+        return render(image, m or moment(), layout(video), 20.0, (0.0, 0.0), self.style, video,
+                      self.setup['settings'], 'clip', 25.0, 'credit', False)
+
+    def test_setting_from_the_drawing_config(self):
+        self.assertTrue(self.video['space'])
+        box = layout(self.video)['map']
+        self.assertEqual(map_room(box, self.off)[1] + 2 * int(1.2 * self.video['map_text']),
+                         map_room(box, self.video)[1])
+        self.assertEqual(map_room(box, self.off), map_room(box, {k: v for k, v in self.video.items() if k != 'space'}))
+
+    def test_off_as_before_and_on_changes_only_the_map(self):
+        before = {k: v for k, v in self.video.items() if k != 'space'}
+        off = self.frame(self.off)
+        self.assertTrue(np.array_equal(off, self.frame(before)))
+        on = self.frame(self.video)
+        x, y, w, h = layout(self.video)['map']
+        ys, xs = np.nonzero((on != off).any(2))
+        self.assertGreater(len(ys), 0)
+        self.assertTrue(ys.min() >= y and ys.max() < y + h and xs.min() >= x and xs.max() < x + w)
+        for key, tone in space_tones(self.style).items():
+            self.assertGreater(int((on == tone).all(2).sum()), 20 * int((off == tone).all(2).sum()) + 500, key)
+
+    def test_numbers_line_and_fewer_than_two_teams(self):
+        box = layout(self.video)['map']
+        canvas = np.full((1080, 1920, 3), 40, np.uint8)
+        texts = [t for t, *_ in draw_map(canvas, moment(), box, 20.0, (0.0, 0.0), self.style, self.video,
+                                         self.setup['settings'], False)]
+        self.assertTrue(any(t.startswith('left ') and t.endswith('%') for t in texts))
+        self.assertTrue(any(t.startswith('contested ') for t in texts))
+        self.assertIn('(with movement; visible players only)', texts)
+        alone = np.full((1080, 1920, 3), 40, np.uint8)
+        texts = [t for t, *_ in draw_map(alone, moment(('left',)), box, 20.0, (0.0, 0.0), self.style, self.video,
+                                         self.setup['settings'], False)]
+        self.assertIn('space: not shown, fewer than two teams on the map', texts)
+        self.assertFalse(any('%' in t for t in texts))
+        self.assertTrue(all(int((alone == tone).all(2).sum()) < 200 for tone in space_tones(self.style).values()))
 
 
 if __name__ == '__main__':

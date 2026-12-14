@@ -36,7 +36,8 @@ from sports_analyzer.picture import (ball_holder, basic_texts, coverage_row, det
 
 CODE = ('scripts/analyze_picture.py', 'sports_analyzer/picture.py', 'sports_analyzer/ground.py',
         'sports_analyzer/teams.py', 'sports_analyzer/analytics.py', 'sports_analyzer/inference.py',
-        'sports_analyzer/depth.py', 'sports_analyzer/depth_speed.py', 'scripts/run_box_depth.py')
+        'sports_analyzer/depth.py', 'sports_analyzer/depth_speed.py', 'scripts/run_box_depth.py',
+        'sports_analyzer/space.py')
 SUFFIXES = ('.jpg', '.jpeg', '.png', '.bmp')
 COVERAGE = ('enough_people', 'ground_map', 'teams', 'teams_uneven', 'ball', 'ball_on_map', 'holder')
 PICTURE_COLUMNS = ['group', 'image', 'folder', 'people', *COVERAGE, 'holder_id', 'ground_mode', 'texts_from', 'notes']
@@ -222,14 +223,19 @@ def redraw(args, config, start):
         kind='drawings again from the frame.json files of an earlier run; no model loaded, frames not changed',
         source_run=shown(source_run),
         source_manifest_sha256=sha256(source_run / 'manifest.json') if (source_run / 'manifest.json').is_file()
-        else None, drawing=style, suggestion_settings=suggest_settings, config=shown(args.config),
-        config_sha256=sha256(args.config),
+        else None, drawing=style, space_config_sha256=space_digest(style), suggestion_settings=suggest_settings,
+        config=shown(args.config), config_sha256=sha256(args.config),
         code_sha256={p: sha256(ROOT / p) for p in CODE if (ROOT / p).is_file()}, git=git_state(),
         arguments={k: str(v) for k, v in vars(args).items()}, credit=CREDIT, pictures=pictures,
         check='sha256 of every picture matches image_sha256 of its frame.json',
         created_utc=datetime.now(timezone.utc).isoformat(), seconds=round(time.perf_counter() - start, 1))
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     print('Report:', shown(target))
+
+
+def space_digest(style):
+    """sha256 of the space config the drawing uses, None with the space setting off."""
+    return sha256(ROOT / style['space_config']) if style.get('space') else None
 
 
 def summarise(group, rows):
@@ -297,7 +303,8 @@ def main():
         kind='coverage on still pictures, no labels used; nothing is tuned on these pictures',
         settings=dict(settings, imgsz=detector_settings['imgsz'], nms=detector_settings['nms'],
                       detector_confidence=detector_confidence(settings), holder_radius_m=radius,
-                      holder_mode='pitch, on map positions', drawing=config['drawing']),
+                      holder_mode='pitch, on map positions', drawing=config['drawing'],
+        space_config_sha256=space_digest(config['drawing'])),
         texts_from='sports_analyzer.suggestions' if suggest else 'basic texts of sports_analyzer.picture',
         suggestion_settings=suggest_settings,
         weights=dict(file=tracking['weights'], sha256=digest, manifest=tracking['weights_manifest'],

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -122,6 +123,18 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(set(result['seconds']), {'detector', 'depth', 'rules_and_drawing', 'total'})
         self.assertEqual(result['frame']['ball_box'], (300.0, 420.0, 310.0, 430.0))
         self.assertEqual(set(result['texts']), set(range(1, 9)))
+
+    def test_space_setting_changes_only_the_map_of_the_slide(self):
+        image, boxes = scene()
+        p = pipeline(FakeDetector(boxes))
+        before = {k: v for k, v in p.style.items() if not k.startswith('space')}
+        off = analyse_picture(replace(p, style=dict(p.style, space=False)), image, 'upload.jpg')['slide']
+        self.assertTrue(np.array_equal(off, analyse_picture(replace(p, style=before), image, 'upload.jpg')['slide']))
+        on = analyse_picture(p, image, 'upload.jpg')['slide']
+        ys, xs = np.nonzero((on != off).any(2))
+        self.assertGreater(len(ys), 0)
+        self.assertGreater(xs.min(), p.style['slide']['width'] * p.style['slide']['left'])
+        self.assertLess(ys.max(), p.style['slide']['height'] * (p.style['slide']['map_share'] + 0.1))
 
 
 if __name__ == '__main__':

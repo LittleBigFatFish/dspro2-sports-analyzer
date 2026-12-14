@@ -34,7 +34,7 @@ from sports_analyzer.tracking import read_frames, read_video
 
 CODE = ('scripts/analyze_clip.py', 'sports_analyzer/clip.py', 'sports_analyzer/ground.py',
         'sports_analyzer/movement.py', 'sports_analyzer/suggestions.py', 'sports_analyzer/picture.py',
-        'sports_analyzer/flow.py', 'sports_analyzer/teams.py')
+        'sports_analyzer/flow.py', 'sports_analyzer/teams.py', 'sports_analyzer/space.py')
 
 
 def find_clip(manifest, clip, what, folder):
@@ -208,6 +208,8 @@ def main():
         configs={config[k]: sha256(ROOT / config[k]) for k in ('tracking_config', 'teams_config', 'ground_config',
                                                                'scoring_config', 'movement_config',
                                                                'suggestions_config', 'picture_config')},
+        space_config=dict(file=style['space_config'], sha256=sha256(ROOT / style['space_config'])) if style.get('space')
+        else None,
         code_sha256={p: sha256(ROOT / p) for p in CODE}, git=git_state(), environment=environment(),
         sources={record['dataset']: run['sources'][record['dataset']]},
         arguments={k: str(v) for k, v in vars(args).items()},
