@@ -15,6 +15,7 @@ import yaml
 
 from .analytics import feet, holder
 from .depth_speed import box_depths
+from .space import settings_from, space_control
 from .teams import grass_hue, shirt_feature, small_group, split_teams, track_features
 
 TEAMS = ('left', 'right')
@@ -392,7 +393,7 @@ def map_points(frame):
 def space_settings(path):
     """Rule settings of sports_analyzer.space from a configs/space.yaml file, read once per path."""
     config = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
-    return import_module('sports_analyzer.space').settings_from(config)
+    return settings_from(config)
 
 
 def space_of(frame, style, root, moving):
@@ -401,7 +402,7 @@ def space_of(frame, style, root, moving):
     if not style.get('space'):
         return None
     settings = space_settings(str(Path(root) / style['space_config']))
-    found = import_module('sports_analyzer.space').space_control(frame, settings, moving)
+    found = space_control(frame, settings, moving)
     return dict(found, cell=settings['cell_m']) if len(found['teams']) == 2 and found['owner'].size else None
 
 
@@ -446,10 +447,9 @@ def space_key(canvas, found, origin, width, size, style, path, rows=1):
     words, tones, text = space_words(found), space_tones(style), tuple(style['colours']['text'])
     span = lambda part, s: sum(int(text_width(t, s, path) + 0.6 * s) + (int(1.2 * s) if k else 0) for k, t in part)
     lines = [words[:-1], words[-1:]] if rows > 1 and len(words) > 1 and span(words, size) > width else [words]
-    items, step = [], int(1.2 * size)
+    items = []
     for row, part in enumerate(lines):
-        (x, y), shown = origin, size
-        y += row * step
+        x, y, shown = origin[0], origin[1] + row * int(1.2 * size), size
         while shown > 10 and span(part, shown) > width:
             shown -= 1
         for key, piece in part:

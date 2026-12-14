@@ -304,7 +304,7 @@ def main():
         settings=dict(settings, imgsz=detector_settings['imgsz'], nms=detector_settings['nms'],
                       detector_confidence=detector_confidence(settings), holder_radius_m=radius,
                       holder_mode='pitch, on map positions', drawing=config['drawing'],
-        space_config_sha256=space_digest(config['drawing'])),
+                      space_config_sha256=space_digest(config['drawing'])),
         texts_from='sports_analyzer.suggestions' if suggest else 'basic texts of sports_analyzer.picture',
         suggestion_settings=suggest_settings,
         weights=dict(file=tracking['weights'], sha256=digest, manifest=tracking['weights_manifest'],

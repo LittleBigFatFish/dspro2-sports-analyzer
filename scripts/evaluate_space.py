@@ -210,10 +210,9 @@ def auc_draws(rows, ways, spec):
     for j, w in enumerate(ways):
         out[f'auc_{w}'] = auc([r[w] for r in rows], [r['completed'] for r in rows])
         out[f'auc_{w}_low'], out[f'auc_{w}_high'] = interval(sample[:, j], spec['level'])
-    if 'v' in ways and 'd' in ways:
-        out['auc_gap_v_d'] = out['auc_v'] - out['auc_d']
-        gap = sample[:, ways.index('v')] - sample[:, ways.index('d')]
-        out['auc_gap_v_d_low'], out['auc_gap_v_d_high'] = interval(gap, spec['level'])
+    out['auc_gap_v_d'] = out['auc_v'] - out['auc_d']
+    gap = sample[:, ways.index('v')] - sample[:, ways.index('d')]
+    out['auc_gap_v_d_low'], out['auc_gap_v_d_high'] = interval(gap, spec['level'])
     return out
 
 
@@ -237,10 +236,9 @@ def owner_rows(rows, settings, spot, label, spec):
         line['completed_in_own_low'], line['completed_in_own_high'] = interval(sample[way], spec['level'])
         out.append(line)
     gap = out[0]['completed_in_own'] - out[1]['completed_in_own']
+    low, high = interval(sample['v'] - sample['d'], spec['level'])
     for line in out:
-        line['completed_in_own_gap_v_d'] = gap
-        line['completed_in_own_gap_low'], line['completed_in_own_gap_high'] = interval(sample['v'] - sample['d'],
-                                                                                       spec['level'])
+        line.update(completed_in_own_gap_v_d=gap, completed_in_own_gap_low=low, completed_in_own_gap_high=high)
     return out
 
 
@@ -252,21 +250,14 @@ def band_of(row):
 
 def leak_rows(rows, label):
     """How much the reception spot's timing knows the outcome: AUC of minus the elapsed time, then v and d per band."""
-    labels = [r['completed'] for r in rows]
-    out = [dict(set=label, band='all', passes=len(rows), completion=share(sum(labels), len(rows)),
-                auc_minus_elapsed=auc([-r['elapsed'] for r in rows], labels),
-                auc_v=auc([r['v'] for r in rows], labels), auc_d=auc([r['d'] for r in rows], labels))]
-    for name in [b for b, _ in BANDS] + ['capped']:
-        part = [r for r in rows if band_of(r) == name]
+    out = []
+    for name in ['all', *(b for b, _ in BANDS), 'capped']:
+        part = rows if name == 'all' else [r for r in rows if band_of(r) == name]
         done = [r['completed'] for r in part]
         out.append(dict(set=label, band=name, passes=len(part), completion=share(sum(done), len(part)),
                         auc_minus_elapsed=auc([-r['elapsed'] for r in part], done),
                         auc_v=auc([r['v'] for r in part], done), auc_d=auc([r['d'] for r in part], done)))
     return out
-
-
-def settings_of(config, **values):
-    return dict(space.settings_from(config), **values)
 
 
 def frozen(config):
@@ -313,7 +304,7 @@ def passes(args, config, manifest, target):
     files, sweep = [], []
     if args.tune:
         for reaction, top in product(config['grid']['reaction_s'], config['grid']['max_speed']):
-            trial = settings_of(config, reaction_s=float(reaction), max_speed=float(top))
+            trial = dict(settings, reaction_s=float(reaction), max_speed=float(top))
             for spot in SPOTS:
                 rows = margins(records, spot, trial, ('v', 'd'))
                 labels = [r['completed'] for r in rows]
@@ -333,8 +324,8 @@ def passes(args, config, manifest, target):
         rows = margins(records, spot, settings)
         owners += owner_rows(rows, settings, spot, label, config['bootstrap'])
         v, d = owners[-2:]
-        summary.append(dict(set=label, spot=spot, passes=len(rows), completed=sum(r['completed'] for r in rows),
-                            completion=share(sum(r['completed'] for r in rows), len(rows)),
+        done = sum(r['completed'] for r in rows)
+        summary.append(dict(set=label, spot=spot, passes=len(rows), completed=done, completion=share(done, len(rows)),
                             **auc_draws(rows, list(WAYS), config['bootstrap']),
                             completed_in_own_v=v['completed_in_own'], completed_in_own_d=d['completed_in_own'],
                             **{k: v[k] for k in ('completed_in_own_gap_v_d', 'completed_in_own_gap_low',
@@ -442,7 +433,7 @@ def map_summary(rows, spec):
 
 
 def dataset_summary(rows, spec, dataset):
-    out = []
+    out, sums = [], ('spots', 'same', 'decided', 'same_decided', 'diff', 'one')
     for mode, name in product(('moving', 'still'), ('more_players', 'ours')):
         key = lambda k: f'{mode}_{name}_{k}'
         groups = defaultdict(list)
@@ -451,10 +442,8 @@ def dataset_summary(rows, spec, dataset):
                                           same_decided=r[key('same_decided')],
                                           diff=sum(r[key(f'share_diff_{t}')] for t in TEAMS) / 2,
                                           one=1))
-        total = {k: sum(g[k] for v in groups.values() for g in v) for k in ('spots', 'same', 'decided', 'same_decided',
-                                                                          'diff', 'one')}
-        sample = draws_of(groups, ['spots', 'same', 'decided', 'same_decided', 'diff', 'one'], spec['draws'],
-                          spec['seed'])
+        total = {k: sum(g[k] for v in groups.values() for g in v) for k in sums}
+        sample = draws_of(groups, sums, spec['draws'], spec['seed'])
         line = dict(dataset=dataset, mode=mode, method=name, moments=len(rows), clips=len(groups),
                     spots=total['spots'], same=share(total['same'], total['spots']),
                     same_interval=interval(sample['same'] / sample['spots'], spec['level']),

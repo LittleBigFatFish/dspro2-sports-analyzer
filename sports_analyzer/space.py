@@ -29,10 +29,6 @@ def able(players):
             and p.get('role') != 'referee']
 
 
-def teams_of(players):
-    return tuple(sorted({p['team'] for p in able(players)}, key=str))
-
-
 def reach_times(players, points, settings, moving=True):
     """(P, N) seconds for each player to reach each of the (N, 2) points in metres; moving=False ignores velocities."""
     points = np.asarray(points, float).reshape(-1, 2)
@@ -53,7 +49,8 @@ def use_velocity(players, moving):
 
 def team_times(players, points, settings, moving):
     """(teams, (T, N) seconds of each team's fastest player) for the teams present, in sorted order."""
-    players, teams = able(players), teams_of(players)
+    players = able(players)
+    teams = tuple(sorted({p['team'] for p in players}, key=str))
     times = reach_times(players, points, settings, moving)
     side = np.array([p['team'] for p in players], object)
     best = [times[side == t].min(axis=0) for t in teams]
@@ -63,8 +60,8 @@ def team_times(players, points, settings, moving):
 def owners(best, contested_s):
     """Owner index per point (0, 1, CONTESTED) and the absolute margin from (2, N) team times."""
     margin = np.abs(best[1] - best[0])
-    owner = np.where(best[0] <= best[1], 0, 1).astype(np.int8)
-    return np.where(margin < contested_s, np.int8(CONTESTED), owner).astype(np.int8), margin
+    owner = np.where(best[0] <= best[1], 0, 1)
+    return np.where(margin < contested_s, CONTESTED, owner).astype(np.int8), margin
 
 
 def grid(players, settings):
@@ -85,7 +82,7 @@ def control_points(frame, points, settings, moving=None):
     players = frame['players']
     moving = use_velocity(able(players), moving)
     teams, best = team_times(players, points, settings, moving)
-    n = len(np.asarray(points).reshape(-1, 2))
+    n = best.shape[1]
     if len(teams) < 2:
         return np.full(n, NO_TEAMS, np.int8), np.full(n, np.nan), teams, moving
     owner, margin = owners(best[:2], settings['contested_s'])
@@ -98,9 +95,9 @@ def space_control(frame, settings, moving=None):
     xx, yy = np.meshgrid(x, y)
     owner, margin, teams, moving = control_points(frame, np.column_stack([xx.ravel(), yy.ravel()]), settings, moving)
     owner, margin = owner.reshape(len(y), len(x)), margin.reshape(len(y), len(x))
-    cells = owner.size
-    shares = {t: float(np.mean(owner == i)) if cells and len(teams) == 2 else math.nan for i, t in enumerate(teams)}
-    contested = float(np.mean(owner == CONTESTED)) if cells and len(teams) == 2 else math.nan
+    known = owner.size > 0 and len(teams) == 2
+    shares = {t: float(np.mean(owner == i)) if known else math.nan for i, t in enumerate(teams)}
+    contested = float(np.mean(owner == CONTESTED)) if known else math.nan
     return dict(x=x, y=y, owner=owner, margin=margin, teams=teams, shares=shares, contested=contested, moving=moving)
 
 
