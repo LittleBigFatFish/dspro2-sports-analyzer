@@ -206,7 +206,7 @@ def main():
             "sys.exit(0 if importlib.util.find_spec('streamlit') else "
             "'Streamlit missing. Run scripts/setup.py to install app dependencies.')")
         run(PYTHON, "-m", "streamlit", "run", "app/streamlit_app.py",
-            "--server.address=127.0.0.1", "--server.maxUploadSize=10",
+            "--server.address=127.0.0.1", "--server.maxUploadSize=50",
             "--browser.gatherUsageStats=false")
         return
     if args.action == "lab":

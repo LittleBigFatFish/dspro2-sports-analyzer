@@ -1,0 +1,178 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Clip mode: one moment of a clip to the shared frame from stored runs (tracking run plus flow run over its tracks),
+# the suggestion per player with movement state and closing down, drawings. No model runs; nothing here is tuned.
+output: outputs/clip
+# Class names of the tracking run, track classes, split classes and the feature step of the team split.
+tracking_config: configs/tracking.yaml
+# Shirt feature, outlier and keeper settings of the team split per track.
+teams_config: configs/teams.yaml
+# Ground map: map block and frozen chosen block, through ground.settings_from; no depth model in the clip mode.
+ground_config: configs/ground.yaml
+# Ball boxes are kept from report_confidence of the scoring config (the picture mode keeps them from 0.1).
+scoring_config: configs/scoring.yaml
+# Band limits, horizon and pressure radius.
+movement_config: configs/movement.yaml
+suggestions_config: configs/suggestions.yaml
+# Drawing style of the picture mode (sports_analyzer.picture drawings).
+picture_config: configs/picture.yaml
+# Track classes of the tracking run to roles; tracks of other classes are left out.
+roles: {player: player, goalkeeper: goalkeeper, referee: referee}
+# The velocity is the camera-compensated feet displacement over this window before the moment (as the flow benchmark).
+window_s: 1.0
+# Velocity of tracks with gaps or younger than window_s: at most max_missing frames without a box inside the window,
+# and a window of at least min_window_s for a track first boxed inside it (null: none). The defaults keep the full
+# window boxed in every frame; a shorter window is marked per player as velocity_window (seconds).
+# Set from the own-tracks benchmark on GSR valid: fully seen opponent pairs 54.7% -> 63.7%, strict precision unchanged.
+velocity:
+  min_window_s: 0.4
+  max_missing: 2
+# Frames with fewer person boxes get a note; the frame is still built.
+min_people: 6
+drawing:
+  # BGR: velocity arrow in light cyan, apart from the team colours, the ball yellow and the pass, press, mark and closes
+  # lines; faint dot at the predicted position one horizon ahead and its opacity.
+  arrow: [255, 255, 140]
+  predicted: [255, 255, 255]
+  predicted_share: 0.35
+  # Link of a closing-down pair, from the one closing down to the target, drawn as an arrow.
+  closes: [0, 140, 255]
+  # Legend names of the arrow and the dot, in the band under the picture and the map.
+  names: {moves: moves (last second), ahead: in 1 s, closes: closes down}
+  # Credit line of the slide: our models and methods; the dataset name comes from the tracking run.
+  credit: 'detector: fine-tuned YOLO26n (Ultralytics, AGPL-3.0), ByteTrack; camera movement: OpenCV optical flow; local
+    ground map and rules: ours'
+# One clip as a video (scripts/render_clip.py). Display settings chosen by eye on the demo clips, not tuned on anything.
+video:
+  output: outputs/clip_video
+  # Codecs tried in order; the first whose test file reads back is used.
+  fourcc: [avc1, mp4v]
+  # A link (pass, press, mark, closes down) is drawn once it held this long and kept this long after it ends.
+  link_on_s: 0.3
+  link_off_s: 0.3
+  # The ball holder changes once the new holder (or none) held this long.
+  holder_change_s: 0.2
+  # Movement arrows: mean velocity over this window.
+  smooth_s: 0.2
+  # Counts in the panel are renewed this often.
+  panel_refresh_s: 0.5
+  # Map: one scale for the clip, at which the players of this share of the frames fit around the median player, plus
+  # a margin in metres; the centre is the median player averaged over this window, within one camera shot.
+  map_share: 0.9
+  map_margin_m: 3.0
+  centre_s: 1.0
+  # Layout in pixels: picture over the legend and the panel on the left share of the width (the picture takes at most
+  # picture_share of the column height), the map on the right.
+  width: 1920
+  height: 1080
+  margin: 16
+  left: 0.6
+  picture_share: 0.66
+  title_size: 30
+  tag_size: 18
+  legend_size: 20
+  map_text: 20
+  panel_size: 26
+  # Short names of the movement states in the panel.
+  states: {standing_walking: walking, jogging: jogging, running: running, high_speed: high speed, sprint: sprint}
+# One uploaded clip live (sports_analyzer/clip_pipeline.py): detector, tracker and confidences are those of
+# tracking_config and the flow those of flow_config, as in the stored runs. The limits and render_every are display
+# and upload choices, not tuned on anything.
+upload:
+  max_seconds: 20
+  default_seconds: 10
+  max_mib: 50
+  formats: [mp4, mov, avi]
+  flow_config: configs/flow.yaml
+  # Render every n-th frame at the frame rate divided by n; the rules run on the rendered frames, the movement window
+  # and the flow use every frame.
+  render_every: 1
+evaluation:
+  output: outputs/clip_eval
+  # One row per annotated track and one-second window: camera-compensated feet displacement rx, ry (pixels).
+  samples_run: outputs/flow_eval/20261208T164627225540Z
+  # Truth view per frame (homography from bbox_pitch_raw to the feet point), as in configs/ground.yaml.
+  truth_from: configs/ground.yaml
+  # Pairs counted: opponents (teams left and right, players and goalkeepers) more than the pressure radius and at most
+  # near_m apart now on the true positions, as in scripts/evaluate_movement.py.
+  near_m: 10.0
+  # scripts/evaluate_velocity_window.py, tuning data only: velocity over shorter windows on GSR train (annotated
+  # boxes, flow over them) against the truth, and the share of matched boxes with a displacement on SoccerNet
+  # Tracking train under the velocity settings.
+  velocity_window:
+    dataset: gsr_train
+    path: data/raw/sn_gsr_2025/train
+    flow_run: outputs/flow/20261206T220639321056Z
+    frame_rate: 25
+    windows_s: [0.2, 0.4, 0.6, 0.8, 1.0]
+    # Direction errors for true speeds of at least this many m/s; pick: shortest window whose next-second error beats
+    # staying with a median direction error of at most max_direction_deg.
+    min_speed: 2.0
+    max_direction_deg: 20
+    coverage:
+      dataset: sn_tracking_train
+      tracking_run: outputs/tracking/20261206T220515834752Z
+      flow_run: outputs/flow/20261210T173710524976Z
+      classes: [player]
+      iou: 0.5
+      max_missing: [0, 2, 5]
+      min_window_s: [null, 0.2, 0.4, 0.6, 0.8]
+  # Targets are judged on this report dataset alone, with every clip of the samples run.
+  targets_on: gsr_valid
+  # --own-tracks: the same moments with our own stored runs on GSR valid (detector, ByteTrack, our team split, our
+  # ground map, flow over our tracks) against the truth; no model runs. Our velocity is not required for a truth pair.
+  own_tracks:
+    dataset: gsr_valid
+    tracking: outputs/tracking/20261206T220515834752Z
+    flow: outputs/flow/20261208T163914552492Z
+    # Own player boxes to annotated boxes of the frame, one to one, as the picture chain benchmark.
+    iou: 0.5
+    # Velocity of our tracks in the own-tracks run (overrides the top-level velocity block, which stays as today).
+    # Frozen from tuning data only (outputs/clip_eval/20261210T210406890723Z): every tested window passed the rule
+    # "next-second error beats staying, median direction error at most 20 degrees", so the rule's literal pick was
+    # 0.2 s; 0.4 s is taken because it has the best next-second error (1.35 m on GSR train), a clearly better speed
+    # error (0.49 against 0.59 m/s) and band agreement (69% against 62%), and costs 2.3 points of coverage on
+    # SoccerNet Tracking train (0.937 against 0.960). Up to 2 frames without a box inside the window.
+    velocity:
+      min_window_s: 0.4
+      max_missing: 2
+    # Annotated-tracks run read for the same moments.
+    annotated_run: outputs/clip_eval/20261210T173038564700Z
+    # --stitched: broken tracks joined first with the stitch block of this config (tuned on SoccerNet Tracking train).
+    stitch_config: configs/stitch.yaml
+datasets:
+  gsr_valid:
+    title: SoccerNet GSR valid
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+    # Annotated boxes (every fifth frame, clipped) of the box depth run; the depths are not used.
+    depth_run: outputs/box_depth/20261210T140110459978Z
+  gsr_test:
+    title: SoccerNet GSR test
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
+    depth_run: outputs/box_depth/20261210T140110459978Z
+# Fixed before the report run; judged on targets_on as met, missed or not measured.
+targets:
+  A:
+    measure: Precision of the closing-down list with our velocity (flow through the ground map) for "the pair is within
+      the pressure radius one second later", against the base rate of the counted pairs
+    target: at least twice the base rate
+    min_ratio: 2.0
+  # Fixed before the own-tracks run with the frozen velocity settings above, judged on gsr_valid with every clip:
+  # C1 truth pairs fully covered (both matched, both with a velocity, opponents for us), C2 strict precision (all
+  # flags) over the base rate, C3 recall over all positives above the run before (0.186).
+  C:
+    C1: {measure: share of truth pairs fully covered, kind: min, limit: 0.60}
+    C2: {measure: strict precision over the base rate, kind: min, limit: 2.0}
+    C3: {measure: recall over all positives, kind: above, limit: 0.186}
+  # Fixed before the own-tracks run (--own-tracks), judged on gsr_valid with every clip.
+  B:
+    measure: Precision of the closing-down list of our own tracks over every flagged pair (a flagged pair outside the
+      truth set is wrong) for "the pair is within the pressure radius one second later", against the base rate of the
+      truth pairs
+    target: at least twice the base rate
+    min_ratio: 2.0

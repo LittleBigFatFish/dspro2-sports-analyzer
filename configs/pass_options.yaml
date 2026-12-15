@@ -1,0 +1,43 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Pass options of the ball holder (sports_analyzer.pass_options), checked by scripts/evaluate_pass_options.py.
+output: outputs/pass_options
+# Holder settings (blocks pitch and image) and the SkillCorner split (skillcorner: tune, test, set_pieces).
+analytics_config: configs/analytics.yaml
+rule:
+  # Definition, not tuned: a lane is open when no opponent between passer and receiver is within this many metres.
+  lane_open: 2.0
+# Tried with --tune on the 12 SkillCorner tune matches only; forward_weight only for the direction extra.
+grid:
+  distance_weight: [0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0]
+  cap: [2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 20.0, 30.0]
+  forward_weight: [0.0, 0.05, 0.1, 0.2, 0.3, 0.5]
+# Uncertainty: percentile interval over matches (SkillCorner) or clips (GSR) drawn with replacement.
+bootstrap: {draws: 2000, seed: 0, level: 0.95}
+# Frozen after --tune; a report run refuses to start while any value is null.
+chosen:
+  # Best first-choice rate on the 10,014 tune passes: 0.382 (top 3 0.725); 1.0 with cap 12 gives 0.382, nearest 0.280.
+  distance_weight: 0.7
+  cap: 8.0
+  # Direction extra only, on top of the chosen rule: plus forward_weight times the metres towards the goal attacked.
+  # Tune passes: first choice 0.392 with 0.1, 0.392 with 0.2, 0.382 without.
+  forward_weight: 0.1
+# Fixed before any held-out run; judged on the 8 held-out matches, all passes, full tracking.
+targets:
+  top3:
+    measure: Real receiver among our first three, against the chance rate of a random order
+    target: at least 1.5 times the chance rate
+    min_ratio: 1.5
+  top1:
+    measure: Real receiver is our first choice, against nearest teammate first
+    target: higher than nearest teammate first
+gsr:
+  # Ball holder by the image rule against the pitch rule; tuning clips first, report sets once.
+  tune:
+    gsr_train:
+      path: data/raw/sn_gsr_2025/train
+      # The 12 clips of the optical flow tuning (configs/depth_speed.yaml).
+      clips: [SNGS-060, SNGS-061, SNGS-062, SNGS-063, SNGS-097, SNGS-098, SNGS-099, SNGS-100, SNGS-151, SNGS-152,
+              SNGS-153, SNGS-154]
+  report:
+    gsr_valid: {path: data/raw/sn_gsr_2025/valid}
+    gsr_test: {path: data/raw/sn_gsr_2025/test}

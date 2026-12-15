@@ -1,0 +1,36 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Broken tracks of one clip joined into one identity (sports_analyzer/stitch.py), from stored runs; no model runs.
+# Limits are tuned on SoccerNet Tracking train only (scripts/evaluate_stitch.py --sweep).
+output: outputs/stitch_eval
+tracking_run: outputs/tracking/20261206T220515834752Z
+# Flow run over the tracks of the tracking run (SoccerNet Tracking train and test).
+flow_run: outputs/flow/20261210T173710524976Z
+teams_config: configs/teams.yaml
+dataset: sn_tracking_train
+# Class names of the tracking run whose tracks are stitched; referee tracks are left as they are.
+classes: [player]
+# Our boxes to annotated boxes of a frame, one to one, as in tracking.track_quality.
+iou: 0.5
+# Sweep outputs/stitch_eval/20261210T204651837682Z: no setting kept wrong joins under max_wrong_share (lowest 19%
+# at max_gap_s 0.5, position_limit 0.25), so nothing is picked; the block holds that least-wrong setting and is
+# not validated for any report.
+stitch:
+  # Longest gap between the end of one piece and the start of the next.
+  max_gap_s: 0.5
+  # Distance in box heights of the start of the later piece from the end of the earlier one, moved by the camera and
+  # by its own last movement; the limit grows by spread_per_s box heights per second of gap.
+  position_limit: 0.25
+  spread_per_s: 1.0
+  # Larger over smaller box height of the two ends.
+  height_ratio: 1.5
+  # L1 shirt distance (0-2), the outlier limit of configs/teams.yaml.
+  shirt_limit: 0.7
+  # Shirt features from the first and last box of a piece and every n-th frame of the clip.
+  feature_step: 25
+  # Never across a camera cut (camera rows of the flow run): the position cannot be carried over a cut.
+# Grid of the sweep on the tuning dataset; the other stitch settings stay.
+sweep:
+  max_gap_s: [0.5, 1.0, 2.0, 3.0]
+  position_limit: [0.25, 0.5, 1.0, 1.5]
+# Pick: most right joins with wrong joins under this share of the judged joins.
+max_wrong_share: 0.05

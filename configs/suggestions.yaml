@@ -1,0 +1,46 @@
+# Paths are relative to the repository root, not to this YAML file.
+# One suggestion for every player of a frame (sports_analyzer.suggestions). Nothing here is tuned: the rule reads the
+# frozen blocks of these configs (situation chosen, pass options rule and chosen, analytics pitch, movement bands).
+situation_config: configs/situation.yaml
+pass_options_config: configs/pass_options.yaml
+analytics_config: configs/analytics.yaml
+movement_config: configs/movement.yaml
+# Axes of the positions given: picture (local ground map, x to the right, y away from the camera) or pitch.
+axes: picture
+# Direction words per axes setting; null gives "into space".
+words:
+  picture: {'+x': to the right, '-x': to the left, '+y': away from the camera, '-y': towards the camera}
+  pitch: null
+# Movement states in the texts (clip only).
+states: {standing_walking: standing or walking, jogging: jogging, running: running, high_speed: high speed running,
+         sprint: sprinting}
+evaluation:
+  output: outputs/suggestions
+  # Every step-th frame from the first one: 1, 6, 11, ...
+  step: 5
+  # Map frames are aligned to the pitch, so the texts use the pitch wording.
+  axes: pitch
+  # Local ground map; its chosen block holds the settings given to ground.fit_frame (few-box frames skipped).
+  ground_config: configs/ground.yaml
+datasets:
+  gsr_train:
+    title: SoccerNet GSR train
+    path: data/raw/sn_gsr_2025/train
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: train
+    use: tuning
+    # The 12 clips of the optical flow tuning (configs/depth_speed.yaml).
+    clips: [SNGS-060, SNGS-061, SNGS-062, SNGS-063, SNGS-097, SNGS-098, SNGS-099, SNGS-100, SNGS-151, SNGS-152,
+            SNGS-153, SNGS-154]
+  gsr_valid:
+    title: SoccerNet GSR valid
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+  gsr_test:
+    title: SoccerNet GSR test
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report

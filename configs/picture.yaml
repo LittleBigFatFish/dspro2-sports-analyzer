@@ -1,0 +1,95 @@
+# Paths are relative to the repository root, not to this YAML file.
+# One picture to the shared frame (detector boxes, team split per picture, local ground map), drawings and coverage.
+output: outputs/picture
+# Weights, their run manifest and the detector settings come from here (fine-tuned YOLO26n: ball, player, referee).
+tracking_config: configs/tracking.yaml
+# Boxes are kept from report_confidence of the scoring config, the confidence of the still image reports.
+scoring_config: configs/scoring.yaml
+# Ball boxes are kept from this lower confidence; chosen on the 12 GSR train tuning clips (picture chain benchmark).
+ball_confidence: 0.1
+# Shirt feature settings and the warning share of the team split.
+teams_config: configs/teams.yaml
+# min_boxes of the per-image team split check.
+teams_stills_config: configs/teams_stills.yaml
+# Ground map settings: the map and the frozen chosen block, through ground.settings_from.
+ground_config: configs/ground.yaml
+# Depth model, its image size and box region; box depths go to the ground map fit (used by its few-box variant).
+depth_config: configs/depth_speed.yaml
+use_depth: true
+# Holder radius in metres: pitch block of the analytics config.
+analytics_config: configs/analytics.yaml
+# Detector labels: person boxes by role, and the ball.
+roles: {player: player, goalkeeper: goalkeeper, referee: referee}
+ball_label: ball
+# Pictures with fewer person boxes get a note; the frame is still built.
+min_people: 6
+# Texts from sports_analyzer.suggestions.suggest(frame, settings) when that module exists; these settings go with it.
+suggestions_config: configs/suggestions.yaml
+# Coverage on still pictures: datasets from this config, reported once, nothing is tuned on them.
+coverage:
+  dataset_config: configs/depth_speed.yaml
+  datasets: [football_val]
+drawing:
+  # Narrower pictures are enlarged by a whole factor before drawing, so tags stay readable.
+  min_width: 1600
+  # Lines and text in pixels per 1000 pixels of the longer side of the drawn picture.
+  line_per_1000: 3.0
+  text_per_1000: 22
+  font: models/Arial.ttf
+  jpeg_quality: 92
+  # BGR. Team colours away from grass green and from each other; ball in a third colour, referee grey.
+  colours:
+    left: [255, 80, 0]
+    right: [0, 0, 255]
+    none: [255, 255, 255]
+    referee: [150, 150, 150]
+    ball: [0, 230, 255]
+    text: [255, 255, 255]
+    header: [170, 170, 170]
+    background: [40, 40, 40]
+  # Link kinds drawn as arrows; kinds under dashed are thinner dashed lines; others are plain lines.
+  arrows: [pass, press]
+  dashed: [mark]
+  # BGR line colour per link kind, each over an edge of the opposite brightness; kinds not listed use the default.
+  # White, black and pink stay apart from the team colours (blue, red), the grass, the ball (yellow) and each other by
+  # brightness, not only by hue; the line style (arrow, thin dashed) tells them apart too.
+  links:
+    nearest: [200, 200, 200]
+    pass: [255, 255, 255]
+    press: [0, 0, 0]
+    mark: [230, 110, 255]
+    default: [200, 200, 200]
+  # Legend names of the link kinds, in legend order.
+  link_names: {pass: pass, press: press, mark: mark, nearest: nearest opponent}
+  # BGR chip colour per suggestion kind in the table: holder kinds in the ball colour, pass offers white, press and mark
+  # as their lines, the rest grey.
+  chips:
+    pass: [0, 230, 255]
+    protect: [0, 230, 255]
+    carry_or_pass: [0, 230, 255]
+    show: [255, 255, 255]
+    available: [255, 255, 255]
+    open_lane: [255, 255, 255]
+    press: [0, 0, 0]
+    mark: [230, 110, 255]
+    default: [110, 110, 110]
+  map:
+    # Size in pixels and the margin around the players, in metres.
+    width: 1400
+    height: 1000
+    margin_m: 4.0
+    note: 'Local ground map from this one picture: distances and directions only, no pitch position, no markings.'
+  table:
+    width: 1600
+  # One 16:9 slide: picture on the left share of the width, map over the table on the right. Text sizes in pixels at
+  # this size; the table takes the largest size of table_size that fits.
+  slide:
+    width: 1920
+    height: 1080
+    margin: 16
+    left: 0.6
+    map_share: 0.45
+    map_text: 18
+    title_size: 34
+    credit_size: 18
+    table_size: [22, 14]

@@ -1,0 +1,137 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Depth per player box from YOLO26 depth, checked against GSR pitch positions and used for the optical flow speed.
+# Settings are chosen on the tuning datasets only (gsr_train, football_train, soccana_train).
+output: outputs/box_depth
+model: models/yolo26n-depth.pt
+models_manifest: models/MANIFEST.json
+imgsz: 768
+batch: 8
+# Every step-th frame from the first one: 1, 6, 11, ...; holds both ends of every 25-frame window.
+step: 5
+# Per box the median of the finite, positive depth pixels in each region, as shares x0, x1, y0, y1 of the box.
+regions:
+  lower: [0.25, 0.75, 0.5, 0.9]
+  core: [0.25, 0.75, 0.2, 0.8]
+evaluation:
+  output: outputs/depth_speed
+  # Must match the flow scoring run given with --eval.
+  window: 25
+  player_height_m: 1.8
+  vertical_gain: 3.0
+  # Truth: homography from bbox_pitch_raw bottom middle to the image feet point (RANSAC, pixels).
+  ransac_px: 5.0
+  # A frame has no truth with fewer points or a larger median residual (pixels).
+  min_points: 6
+  max_residual_px: 3.0
+  # Fits per frame need this many boxes off the border; a box within border_px of the image edge is not fitted.
+  min_boxes: 6
+  border_px: 2
+  # Reference relative needs this many other tracks with a depth at both window ends.
+  min_others: 5
+  # Measure A share: frames with order_true at least this.
+  order_share: 0.8
+  # Groups of measure E: true speed at least moving (m/s); sideways when |true x speed| / true speed is at least this.
+  moving: 2.0
+  sideways: 0.5
+  # Pixels per unit of log depth change for V3, V4 and V5, tried with --tune.
+  k_grid: [250, 500, 1000, 1500, 2000, 3000, 4000, 6000, 8000]
+  # Targets are judged on this report dataset alone, with every clip in both runs.
+  targets_on: gsr_valid
+# Frozen after tuning on gsr_train; a report run refuses to start while any value is null.
+chosen:
+  # Higher median order against the true depth: lower 0.968, core 0.964.
+  region: lower
+  # Lowest error per variant on the 12 gsr_train clips (m/s): V3 1.13, V4 1.12, V5 1.01; V0 0.83, V1 0.76, V2 0.77.
+  V3: {k: 500, reference: relative}
+  V4: {k: 1000, reference: relative}
+  V5: {k: 2000, reference: relative}
+  # V2 or V3.
+  best_depth_variant: V2
+datasets:
+  gsr_train:
+    title: SoccerNet GSR train
+    format: gsr
+    path: data/raw/sn_gsr_2025/train
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: train
+    use: tuning
+    # The 12 clips of the optical flow tuning.
+    clips: [SNGS-060, SNGS-061, SNGS-062, SNGS-063, SNGS-097, SNGS-098, SNGS-099, SNGS-100, SNGS-151, SNGS-152,
+            SNGS-153, SNGS-154]
+  gsr_valid:
+    title: SoccerNet GSR valid
+    format: gsr
+    path: data/raw/sn_gsr_2025/valid
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: valid
+    use: report
+  gsr_test:
+    title: SoccerNet GSR test
+    format: gsr
+    path: data/raw/sn_gsr_2025/test
+    source_json: data/raw/sn_gsr_2025.source.json
+    split: test
+    use: report
+  sportsaction_val:
+    title: MultiSports football val, our own tracks
+    format: tracks
+    tracks_run: outputs/tracking/20261206T224301850337Z
+    use: report
+    # Clips drawn from the sorted clip list of the run.
+    sample: {clips: 20, seed: 0}
+  football_train:
+    title: Football Image Dataset train
+    format: stills
+    root: data/raw/Football-Image-Dataset
+    split: train
+    audit_run: outputs/dataset_preparation/20261103T113017913421Z
+    use: tuning
+    licence: CC BY 4.0
+    credit: skaczylo, Football Image Dataset, github.com/skaczylo/Football-Image-Dataset, commit 2642128
+  soccana_train:
+    title: Soccana train, full frames without v7
+    format: stills
+    root: data/raw/soccana_v1
+    split: train
+    # Filters as in configs/training_set.yaml: crops, audit exclusions, overlap exclusions and the v7 group.
+    audit_run: outputs/dataset_preparation/20261103T113452946760Z
+    full_frames_only: true
+    apply_exclusions: true
+    extra_exclusions: [outputs/overlap/20261103T114625435133Z/exclusions.txt]
+    exclude_groups: [v7]
+    use: tuning
+    sample: {images: 300, seed: 0}
+    licence: No aggregate licence declared; upstream Roboflow licences apply, five of eight sources CC BY 4.0
+    credit: Adit-jain, Soccana_player_ball_detection_v1,
+      huggingface.co/datasets/Adit-jain/Soccana_player_ball_detection_v1, revision 9e76891
+  football_val:
+    title: Football Image Dataset val
+    format: stills
+    root: data/raw/Football-Image-Dataset
+    split: val
+    audit_run: outputs/dataset_preparation/20261103T113017913421Z
+    use: report
+    licence: CC BY 4.0
+    credit: skaczylo, Football Image Dataset, github.com/skaczylo/Football-Image-Dataset, commit 2642128
+# Fixed before any run; the evaluation marks each as met, missed or not measured.
+targets:
+  A:
+    measure: 'Order: median rank correlation per frame of depth and true depth'
+    target: at least 0.80
+    min_order: 0.8
+  B:
+    measure: 'Size: median spread of log box height left by the depth fit, against the row fit'
+    target: at most that of the row fit
+    # Depth spread minus row spread.
+    max_gap: 0.0
+  C:
+    measure: 'Steadiness: standing players, median |exp(change) - 1| of relative depth over one window'
+    target: at most 5%
+    max_change: 0.05
+  D:
+    measure: Speed error (RMSE) of the best depth variant on the samples every variant has
+    target: at most 0.9 times that of V0, and lower than V1 and V4 (no-model controls)
+    max_ratio: 0.9
+  E:
+    measure: Speed error for players moving towards or away from the camera (2 m/s or more, sideways share under 50%)
+    target: reported, no target

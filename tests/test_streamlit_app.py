@@ -5,10 +5,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sports_analyzer.annotations.yolo import Box
+from sports_analyzer.picture_pipeline import PipelineError
 
 APP = Path(__file__).resolve().parents[1] / 'app/streamlit_app.py'
 
@@ -112,6 +115,59 @@ class StreamlitAppTests(unittest.TestCase):
                 app.button[0].click().run()
             self.assertIn('Expected classes 0=ball, 1=player, 2=referee', app.error[0].value)
             self.assertEqual(wrong.calls, 0)
+
+    def suggestions(self):
+        rows = [{'tag': 'P1', 'team': 'left', 'role': 'player', 'kind': 'free', 'text': 'free'}]
+        return {'slide': np.zeros((90, 160, 3), np.uint8), 'rows': rows, 'notes': ['no ball'],
+                'seconds': {'detector': 1.2, 'depth': .3, 'rules_and_drawing': .2, 'total': 1.7}}
+
+    def suggest_button(self, app):
+        return next(button for button in app.button if button.label == 'Suggest for every player')
+
+    def test_suggestions_shown_kept_and_cleared_with_new_picture(self):
+        # The cached pipeline of an earlier test would be reused otherwise.
+        st.cache_resource.clear()
+        with patch('streamlit.file_uploader', return_value=self.upload()), \
+                patch('pathlib.Path.is_file', return_value=True), \
+                patch('sports_analyzer.picture_pipeline.load_pipeline', return_value='pipeline') as load, \
+                patch('sports_analyzer.picture_pipeline.analyse_picture', return_value=self.suggestions()) as run:
+            app = AppTest.from_file(str(APP)).run()
+            self.assertTrue(any('ball confidence 0.1' in c.value for c in app.caption))
+            self.suggest_button(app).click().run()
+            self.assertFalse(app.exception)
+            self.assertTrue(app.session_state['suggestions']['png'].startswith(b'\x89PNG'))
+            self.assertEqual(app.session_state['suggestions']['csv'].decode(),
+                             'tag,team,role,kind,text\nP1,left,player,free,free\n')
+            self.assertEqual(len(app.dataframe), 1)
+            self.assertEqual([m.value for m in app.metric], ['1.2 s', '0.3 s', '0.2 s'])
+            self.assertEqual(app.expander[0].label, 'Limits')
+            self.assertTrue(any(m.value == 'Notes: no ball' for m in app.markdown))
+            app.run()
+            self.assertIn('suggestions', app.session_state)
+            self.suggest_button(app).click().run()
+            self.assertEqual((load.call_count, run.call_count), (1, 2))
+            self.assertEqual(run.call_args.args[0], 'pipeline')
+            red = BytesIO()
+            Image.new('RGB', (200, 100), 'red').save(red, format='PNG')
+            with patch('streamlit.file_uploader', return_value=red):
+                app.run()
+        self.assertFalse(app.exception)
+        self.assertNotIn('suggestions', app.session_state)
+        self.assertEqual(len(app.dataframe), 0)
+
+    def test_suggestions_missing_weights(self):
+        st.cache_resource.clear()
+        error = PipelineError('Missing file: outputs/training/run/weights/best.pt.')
+        with patch('streamlit.file_uploader', return_value=self.upload()), \
+                patch('pathlib.Path.is_file', return_value=True), \
+                patch('sports_analyzer.picture_pipeline.load_pipeline', side_effect=error), \
+                patch('sports_analyzer.picture_pipeline.analyse_picture') as run:
+            app = AppTest.from_file(str(APP)).run()
+            self.suggest_button(app).click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.error[0].value, 'Missing file: outputs/training/run/weights/best.pt.')
+        self.assertNotIn('suggestions', app.session_state)
+        self.assertEqual(run.call_count, 0)
 
 
 if __name__ == '__main__':

@@ -15,6 +15,8 @@ if str(ROOT) not in sys.path:
 
 from sports_analyzer.image_io import decode_image, encode_png
 from sports_analyzer.inference import Detector
+from sports_analyzer.picture_pipeline import (PipelineError, analyse_picture, fixed_settings,
+                                              load_pipeline, rows_csv, slide_png, to_bgr)
 from sports_analyzer.visualization import draw_detections
 
 LOGGER = logging.getLogger(__name__)
@@ -22,6 +24,13 @@ MODEL_PATH = ROOT / 'models/yolo26n.pt'
 COMBINED_LABEL = 'combined · fine-tuned YOLO26n'
 PRETRAINED_LABEL = 'YOLO26n · pretrained'
 COMBINED_CLASSES = {0: 'ball', 1: 'player', 2: 'referee'}
+SUGGESTION_LIMITS = (
+    'Only the players in the picture count; "free" means free among the visible players.',
+    'There is no pitch position: no zones, no offside line, no direction of attack.',
+    'Striped shirts and goalkeepers can land in the wrong team; then the sentences are wrong.',
+    'Without a ball found, every player only gets free, marked or under pressure.',
+    'The definitions of pressure, marking and an open lane are ours.',
+)
 
 
 class CombinedModelError(ValueError):
@@ -41,6 +50,55 @@ def load_detector(path, combined):
         raise CombinedModelError('Invalid combined checkpoint. Expected classes '
                                  '0=ball, 1=player, 2=referee.')
     return detector
+
+
+@st.cache_resource(scope='session', show_spinner=False)
+def suggestion_pipeline():
+    # One fine-tuned detector and depth model per browser session, as for the detector above.
+    return load_pipeline(ROOT, device='cpu')
+
+
+def show_suggestions(image, name):
+    st.subheader('Player suggestions')
+    settings = fixed_settings(ROOT)
+    st.caption(f"Fine-tuned YOLO26n from our training run with fixed settings: "
+               f"input size {settings['imgsz']}, person confidence {settings['person_confidence']}, "
+               f"ball confidence {settings['ball_confidence']}. Takes some seconds on the CPU.")
+    if st.button('Suggest for every player'):
+        st.session_state.pop('suggestions', None)
+        try:
+            with st.spinner('Suggesting for every player …'):
+                result = analyse_picture(suggestion_pipeline(), to_bgr(image), name)
+                st.session_state.suggestions = {
+                    'png': slide_png(result['slide']), 'rows': result['rows'],
+                    'csv': rows_csv(result['rows']), 'notes': result['notes'],
+                    'seconds': result['seconds'],
+                }
+        except PipelineError as exc:
+            st.error(str(exc))
+            return
+        except Exception:
+            LOGGER.exception('Player suggestions failed')
+            st.error('Player suggestions failed. See the terminal for details.')
+            return
+
+    suggestions = st.session_state.get('suggestions')
+    if suggestions is None:
+        return
+    st.image(suggestions['png'], width='stretch')
+    st.download_button('Download slide as PNG', data=suggestions['png'],
+                       file_name='football-suggestions.png', mime='image/png', on_click='ignore')
+    st.dataframe(suggestions['rows'], hide_index=True)
+    st.download_button('Download table as CSV', data=suggestions['csv'],
+                       file_name='football-suggestions.csv', mime='text/csv', on_click='ignore')
+    st.write(f"Notes: {'; '.join(suggestions['notes']) or 'nothing missing'}")
+    seconds = suggestions['seconds']
+    detector_column, depth_column, rules_column = st.columns(3)
+    detector_column.metric('Detector', f"{seconds['detector']:.1f} s")
+    depth_column.metric('Depth model', f"{seconds['depth']:.1f} s")
+    rules_column.metric('Rules and drawing', f"{seconds['rules_and_drawing']:.1f} s")
+    with st.expander('Limits'):
+        st.markdown('\n'.join(f'- {line}' for line in SUGGESTION_LIMITS))
 
 
 def main():
@@ -65,7 +123,7 @@ def main():
                                 max_upload_size=10)
     st.caption('JPEG or PNG · up to 10 MiB and 20 megapixels')
     if uploaded is None:
-        for key in ('upload_id', 'image', 'result'):
+        for key in ('upload_id', 'image', 'result', 'suggestions'):
             st.session_state.pop(key, None)
         st.info('Choose an image to start the analysis.')
         return
@@ -74,6 +132,7 @@ def main():
     upload_id = hashlib.sha256(data).hexdigest()
     if st.session_state.get('upload_id') != upload_id:
         st.session_state.pop('result', None)
+        st.session_state.pop('suggestions', None)
         st.session_state.pop('image', None)
         st.session_state.pop('upload_id', None)
         try:
@@ -164,6 +223,8 @@ def main():
                      'x_max': round(box.xyxy[2], 1), 'y_max': round(box.xyxy[3], 1)}
                     for box in boxes
                 ], hide_index=True)
+
+    show_suggestions(image, getattr(uploaded, 'name', 'picture'))
 
 
 if __name__ == '__main__':
