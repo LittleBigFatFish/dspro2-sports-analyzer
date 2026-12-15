@@ -9,7 +9,7 @@ from unittest.mock import patch
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-PAGE = Path(__file__).resolve().parents[1] / 'app/pages/1_Clip_suggestions.py'
+PAGE = Path(__file__).resolve().parents[1] / 'app/pages/video.py'
 NAME = 'sports_analyzer.clip_pipeline'
 
 
@@ -90,7 +90,7 @@ class ClipPageTests(unittest.TestCase):
     def test_nothing_before_an_upload(self):
         app = self.page(FakePipeline(), None)
         self.assertFalse(app.exception)
-        self.assertEqual(app.title[0].value, 'Clip suggestions')
+        self.assertEqual(app.title[0].value, 'Sports Analyzer')
         self.assertFalse(app.button)
         self.assertIn('Choose a clip', app.info[0].value)
 
@@ -98,7 +98,7 @@ class ClipPageTests(unittest.TestCase):
         fake, clip = FakePipeline(), upload()
         app = self.page(fake, clip)
         self.assertEqual(app.slider[0].value, 10)
-        self.assertTrue(any('one to three minutes' in c.value for c in app.caption))
+        self.assertTrue(any('Fine-tuned YOLO26n' in c.value for c in app.caption))
         app.number_input[0].set_value(3.0)
         self.click(app, fake, clip)
         self.assertFalse(app.exception)
@@ -109,19 +109,19 @@ class ClipPageTests(unittest.TestCase):
         self.assertFalse(call['path'].exists())
         self.assertEqual(len(app.get('video')), 1)
         self.assertEqual([s.value for s in app.subheader],
-                         ['Movement per player', 'Who closes down whom', 'Moment by moment', 'Clip'])
+                         ['Video analysis', 'Movement per player', 'Closing down', 'Moment by moment'])
         players, events, rows = (d.value for d in app.dataframe)
         self.assertEqual(list(players['Tag']), ['P2', 'P1', 'P10'])
         self.assertEqual(list(players['Standing walking']), [50, 50, 50])
         self.assertEqual(list(events['Who']), ['P4'])
         self.assertEqual(list(rows['Movement state']), ['jogging'])
-        self.assertEqual(app.metric[0].value, 'none found')
+        self.assertEqual(app.metric[3].value, 'none found')
         self.assertTrue(any(m.value == 'Notes: team split uneven' for m in app.markdown))
-        self.assertEqual([m.value for m in app.metric[3:]], ['40 s', '2 s', '30 s', '8 s'])
-        self.assertEqual([e.label for e in app.expander], ['How to read it', 'Limits'])
+        self.assertEqual([m.value for m in app.metric[6:]], ['40 s', '2 s', '30 s', '8 s'])
+        self.assertEqual([e.label for e in app.expander], ['Analysis details', 'How to read it', 'Limits'])
         app.select_slider[0].set_value(1.0)
         self.rerun(app, fake, clip)
-        self.assertEqual(app.metric[0].value, 'P1')
+        self.assertEqual(app.metric[3].value, 'P1')
         self.assertTrue(any('P4 closes down P2 in 0.8 s' in m.value for m in app.markdown))
         self.assertEqual(fake.loads, 1)
 

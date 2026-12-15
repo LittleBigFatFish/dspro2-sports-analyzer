@@ -25,6 +25,7 @@ def weights_file(self, exists):
 
 class FakeDetector:
     def __init__(self, boxes):
+        self.model = SimpleNamespace(names={0: 'ball', 1: 'player', 2: 'referee'})
         self.boxes = boxes
         self.calls = 0
 
@@ -44,6 +45,7 @@ class StreamlitAppTests(unittest.TestCase):
             app = AppTest.from_file(str(APP)).run()
         self.assertFalse(app.exception)
         self.assertEqual(app.title[0].value, 'Sports Analyzer')
+        self.assertEqual(app.selectbox[0].value, 'combined · fine-tuned YOLO26n')
         self.assertFalse(app.button)
 
     def test_analysis_rerun_and_settings_invalidation(self):
@@ -72,7 +74,7 @@ class StreamlitAppTests(unittest.TestCase):
                 patch('pathlib.Path.is_file', lambda path: weights_file(path, False)):
             app.run()
         self.assertFalse(app.exception)
-        self.assertIn('Model weights are missing', app.error[0].value)
+        self.assertIn('Combined checkpoint is missing', app.error[0].value)
 
     def test_empty_result_and_removing_upload(self):
         with patch('streamlit.file_uploader', return_value=self.upload()), \
@@ -99,8 +101,9 @@ class StreamlitAppTests(unittest.TestCase):
                 patch.dict('os.environ', FOOTBALL_COMBINED_CHECKPOINT=str(checkpoint)), \
                 patch('sports_analyzer.inference.Detector', side_effect=[pretrained, combined]) as factory:
             app = AppTest.from_file(str(APP)).run()
+            app.selectbox[0].select('YOLO26n · pretrained').run()
             app.button[0].click().run()
-            app.selectbox[1].select('combined · fine-tuned YOLO26n').run()
+            app.selectbox[0].select('combined · fine-tuned YOLO26n').run()
             self.assertNotIn('result', app.session_state)
             app.button[0].click().run()
         self.assertFalse(app.exception)
@@ -114,7 +117,7 @@ class StreamlitAppTests(unittest.TestCase):
         with patch('streamlit.file_uploader', return_value=self.upload()), \
                 patch.dict('os.environ', FOOTBALL_COMBINED_CHECKPOINT=str(checkpoint)):
             app = AppTest.from_file(str(APP)).run()
-            app.selectbox[1].select('combined · fine-tuned YOLO26n').run()
+            app.selectbox[0].select('combined · fine-tuned YOLO26n').run()
             self.assertIn(f'Combined checkpoint is missing at {checkpoint}', app.error[0].value)
             wrong = FakeDetector([])
             wrong.model = SimpleNamespace(names={0: 'person'})
@@ -131,7 +134,7 @@ class StreamlitAppTests(unittest.TestCase):
                 'seconds': {'detector': 1.2, 'depth': .3, 'rules_and_drawing': .2, 'total': 1.7}}
 
     def suggest_button(self, app):
-        return next(button for button in app.button if button.label == 'Suggest for every player')
+        return next(button for button in app.button if button.label == 'Analyse space and pressure')
 
     def test_suggestions_shown_kept_and_cleared_with_new_picture(self):
         # The cached pipeline of an earlier test would be reused otherwise.

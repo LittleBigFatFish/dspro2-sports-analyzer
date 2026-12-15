@@ -1,4 +1,4 @@
-"""Clip suggestions: movement, closing down and one suggestion per player for an uploaded video clip."""
+"""Video analysis: movement, closing down and one suggestion per player for an uploaded video clip."""
 import hashlib
 import logging
 import os
@@ -99,8 +99,8 @@ def show_moment(moments):
     people_column.metric('People', moment['people'])
     moving_column.metric('Moving', moment['moving'])
     st.dataframe([
-        {'Tag': row['tag'], 'Team': row['team'], 'Kind': (row['kind'] or '').replace('_', ' '),
-         'Sentence': row['text'], 'Movement state': (row['state'] or 'not known').replace('_', ' ')}
+        {'Tag': row['tag'], 'Team': row['team'], 'Situation': (row['kind'] or '').replace('_', ' '),
+         'Recommendation': row['text'], 'Movement state': (row['state'] or 'not known').replace('_', ' ')}
         for row in moment['rows']
     ], hide_index=True)
     closing = [f"{tag(c['by'])} closes down {tag(c['on'])} in {c['seconds']:.1f} s"
@@ -116,10 +116,17 @@ def show_result(result):
         st.video(result['video'], format='video/mp4')
     st.caption(f"{result['frames']} frames at {result['fps']:.0f} fps, "
                f"{result['seconds_rendered']:.0f} s rendered, codec {result['codec']}")
-    st.download_button('Download video', data=result['video'], file_name='football-clip-suggestions.mp4',
+    st.download_button('Download video', data=result['video'], file_name='football-video-analysis.mp4',
                        mime='video/mp4', on_click='ignore')
 
+    tracks, events, duration = st.columns(3)
+    tracks.metric('Player tags', len(result['players']))
+    events.metric('Closing-down events', len(result['events']))
+    duration.metric('Video analysed', f"{result['seconds_rendered']:g} s")
+    st.caption('A player can receive a new tag when tracking breaks.')
+
     st.subheader('Movement per player')
+    st.caption('Percentages show the share of classified movement samples in each speed band.')
     st.dataframe([
         {'Tag': p['tag'], 'Team': p['team'], 'Role': p['role'], 'Seconds seen': p['seconds_seen'],
          **{state.replace('_', ' ').capitalize(): round(100 * p[state]) for state in STATES},
@@ -131,7 +138,7 @@ def show_result(result):
         for state in STATES
     })
 
-    st.subheader('Who closes down whom')
+    st.subheader('Closing down')
     if not result['events']:
         st.write('No player was found closing down an opponent in this clip.')
     else:
@@ -143,17 +150,17 @@ def show_result(result):
 
     show_moment(result['moments'])
 
-    st.subheader('Clip')
-    st.write(f"Notes: {'; '.join(result['notes']) or 'nothing missing'}")
-    seconds = result['seconds']
-    track_column, teams_column, flow_column, rules_column = st.columns(4)
-    track_column.metric('Tracking', f"{seconds['track']:.0f} s")
-    teams_column.metric('Teams', f"{seconds['teams']:.0f} s")
-    flow_column.metric('Optical flow', f"{seconds['flow']:.0f} s")
-    rules_column.metric('Rules and video', f"{seconds['rules_and_render']:.0f} s")
-    st.caption(f"Total {seconds['total']:.0f} s. Settings: "
-               + ' · '.join(f'{key} {value}' for key, value in result['settings'].items()
-                            if key in SHOWN_SETTINGS))
+    with st.expander('Analysis details'):
+        st.write(f"Notes: {'; '.join(result['notes']) or 'nothing missing'}")
+        seconds = result['seconds']
+        track_column, teams_column, flow_column, rules_column = st.columns(4)
+        track_column.metric('Tracking', f"{seconds['track']:.0f} s")
+        teams_column.metric('Teams', f"{seconds['teams']:.0f} s")
+        flow_column.metric('Optical flow', f"{seconds['flow']:.0f} s")
+        rules_column.metric('Rules and video', f"{seconds['rules_and_render']:.0f} s")
+        st.caption(f"Total {seconds['total']:.0f} s. Settings: "
+                   + ' · '.join(f'{key} {value}' for key, value in result['settings'].items()
+                                if key in SHOWN_SETTINGS))
     with st.expander('How to read it'):
         st.markdown('\n'.join(f'- {line}' for line in HOW_TO_READ))
     with st.expander('Limits'):
@@ -161,10 +168,10 @@ def show_result(result):
 
 
 def main():
-    st.set_page_config(page_title='Clip suggestions', page_icon='⚽', layout='wide')
-    st.title('Clip suggestions')
-    st.write('Upload a short football clip and get the movement of every player, who closes down whom '
-             'and one suggestion per player for every second.')
+    st.title('Sports Analyzer')
+    st.subheader('Video analysis')
+    st.write('Track players, review movement and see who closes down an opponent. '
+             'Select a moment to explore individual passing and marking options.')
 
     limits = clip_limits(ROOT)
     # The server limit of the launcher caps the upload as well.
@@ -188,10 +195,9 @@ def main():
     start = start_column.number_input('Start second', min_value=0.0, value=0.0, step=1.0)
     seconds = seconds_column.slider('Seconds to analyse', 2, limits['max_seconds'],
                                     limits['default_seconds'])
-    st.caption('Fine-tuned YOLO26n with ByteTrack, team split by shirt colour, optical flow and the '
-               'rules, with fixed settings from the configs. Takes about one to three minutes on the CPU.')
+    st.caption('Fine-tuned YOLO26n · ByteTrack · Optical flow · CPU')
 
-    if st.button('Analyse clip', type='primary'):
+    if st.button('Analyse video', type='primary'):
         st.session_state.pop('clip_result', None)
         try:
             result = run_analysis(data, getattr(uploaded, 'name', 'clip.mp4'), float(start), seconds)
@@ -207,9 +213,12 @@ def main():
 
     result = st.session_state.get('clip_result')
     if result is None:
-        st.info('Click “Analyse clip” to see the result.')
+        st.info('Click “Analyse video” to see the result.')
         return
-    st.caption(f"Result for {result['length']} s from second {result['start']:.0f}.")
+    if (result['start'], result['length']) != (start, seconds):
+        st.info('The selected time range has changed. Click “Analyse video” to update the results.')
+        return
+    st.caption(f"Analysis starts at {result['start']:g} s in the original video.")
     show_result(result)
 
 

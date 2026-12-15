@@ -51,7 +51,7 @@ py -3.12 scripts/setup.py app
 
 Open http://127.0.0.1:8501 if the browser does not open automatically. Upload a JPEG
 or PNG (up to 10 MiB and 20 megapixels), choose the input size and minimum score,
-then click **Analyse image**. Compare the original and annotated image, inspect
+then click **Analyse photo**. Compare the original and annotated image, inspect
 the detections and download the result as PNG. Changing the image or settings
 clears the previous result; click analyse again. Stop the server with Ctrl+C.
 
@@ -62,19 +62,22 @@ dependencies once, then run the command above:
 .\.venv\Scripts\python.exe -m pip install -c requirements-cpu.txt -r requirements-app.txt
 ```
 
-The app uses local `models/yolo26n.pt` on CPU. Uploaded images do not require the
+Photo detection defaults to the fine-tuned checkpoint in `configs/tracking.yaml` on CPU.
+Set `FOOTBALL_COMBINED_CHECKPOINT` to override the detector path. Older installations can use
+`models/combined.pt` when the training file is absent. The optional pretrained detector uses
+`models/yolo26n.pt`. Uploaded images do not require the
 training dataset or labels. Images and results are held in session memory; the
 app does not save uploads to the repository. EXIF orientation is applied before
 inference and transparent pixels are composited on white. Downloads contain no
 source metadata. The pretrained model detects general classes such as `person`
 and `sports ball`; it does not yet distinguish teams or player/referee roles.
 
-Below the result, **Suggest for every player** runs the picture pipeline of
+Below the result, **Analyse space and pressure** runs the picture pipeline of
 [player suggestions](docs/player-suggestions.md) on the CPU: slide, table per player, notes and limits.
 It needs the fine-tuned detector weights named in `configs/tracking.yaml` with their training
 manifest and `models/yolo26n-depth.pt`; both are checked against their manifests before loading.
 
-The second page, **Clip suggestions** (sidebar), tracks a short uploaded clip on the CPU and shows a rendered
+The second page, **Video**, tracks a short uploaded clip on the CPU and shows a rendered
 video, movement per player, who closes down whom and the suggestions second by second. Tracking needs
 `lap` as pinned in `requirements-video.txt`. Clips up to 50 MiB are accepted and at most 20 seconds are analysed.
 

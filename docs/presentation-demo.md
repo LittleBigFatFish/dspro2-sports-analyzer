@@ -1,7 +1,7 @@
 # Football Analyzer presentation rehearsal
 
-The Streamlit app uses the merged picture and clip pipelines. Picture suggestions show estimated pressure, space,
-pass options and a space-control map. Clip suggestions show tracking, movement and closing down. Keep a short
+The Streamlit app uses the merged picture and clip pipelines. The Photo page shows estimated pressure, space,
+pass options and a space-control map. The Video page shows tracking, movement and closing down. Keep a short
 single-shot clip and one still image with clear jerseys, a visible ball and permission to show the footage.
 
 ## Local inputs and environment
