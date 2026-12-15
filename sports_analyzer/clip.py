@@ -266,7 +266,8 @@ def map_view(frame, style, root=Path('.')):
     width, height, margin = view['width'], view['height'], view['margin_m']
     size = max(14, round(max(width, height) * style['text_per_1000'] / 1000))
     side, small = int(1.5 * size), int(0.8 * size)
-    key_y = size // 3 + len(wrap(view['note'], small, width - 2 * side, path)) * int(1.2 * small) + size // 3
+    rows = len(wrap(view['note'], small, width - 2 * side, path)) + bool(style.get('space'))
+    key_y = size // 3 + rows * int(1.2 * small) + size // 3
     top, bottom = key_y + 2 * size, int(4 * size)
     placed_people = [p for p in frame['players'] if p['position'] is not None]
     players = [p['position'] for p in placed_people if p['role'] != 'referee']
@@ -366,13 +367,14 @@ def clip_picture(image, frame, shown, links, style, extra, limits, root=Path('.'
 
 
 def clip_map(frame, shown, links, style, extra, settings, root=Path('.'), holder=None):
-    """Map of the picture mode, shortened by the legend band, with the arrows and dots and the band below it."""
+    """Map of the picture mode, shortened by the legend band, with the arrows and dots and the band below it; the space
+    background uses the velocities."""
     view = style['map']
     size = max(14, round(max(view['width'], view['height']) * style['text_per_1000'] / 1000))
     line = max(2, round(max(view['width'], view['height']) * style['line_per_1000'] / 1000))
     key = move_key(view['width'], int(0.8 * size), line, style, extra, root)
     short = dict(style, map=dict(view, height=view['height'] - key.shape[0]))
-    canvas = overlay_map(draw_map(shown, links, short, root, holder), frame, short, extra, settings['limits'],
+    canvas = overlay_map(draw_map(shown, links, short, root, holder, True), frame, short, extra, settings['limits'],
                          settings['horizon'], root)
     return np.vstack([canvas, key])
 

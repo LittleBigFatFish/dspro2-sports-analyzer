@@ -11,9 +11,11 @@ import math
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+import yaml
 
 from .analytics import feet, holder
 from .depth_speed import box_depths
+from .space import settings_from, space_control
 from .teams import grass_hue, shirt_feature, small_group, split_teams, track_features
 
 TEAMS = ('left', 'right')
@@ -386,8 +388,83 @@ def map_points(frame):
     return points, (players or list(points.values())) + ball
 
 
-def draw_map(frame, links, style, root=Path('.'), holder=None):
-    """Top-down view of the local ground map: x to the right, away from the camera upwards; no pitch markings."""
+@lru_cache(maxsize=None)
+def space_settings(path):
+    """Rule settings of sports_analyzer.space from a configs/space.yaml file, read once per path."""
+    config = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
+    return settings_from(config)
+
+
+def space_of(frame, style, root, moving):
+    """Space control of the placed players with the cell size added, None with the setting off or fewer than two
+    teams; `moving` uses the velocities (clip mode), else distances only."""
+    if not style.get('space'):
+        return None
+    settings = space_settings(str(Path(root) / style['space_config']))
+    found = space_control(frame, settings, moving)
+    return dict(found, cell=settings['cell_m']) if len(found['teams']) == 2 and found['owner'].size else None
+
+
+def space_tones(style):
+    """BGR tone per team, the team colour at space_share over the background, and the contested tone."""
+    colours, share = style['colours'], style['space_share']
+    back = np.array(colours['background'], float)
+    blend = lambda c: tuple(int(round(v)) for v in back * (1 - share) + np.array(c, float) * share)
+    return dict({t: blend(colours[t]) for t in TEAMS}, contested=tuple(style['space_contested']))
+
+
+def space_layer(canvas, found, to_px, bounds, style):
+    """Each cell of a space control result in the tone of the team first there, contested cells in the contested tone,
+    upscaled with soft edges and painted over the plain background inside bounds (x0, y0, x1, y1), in place."""
+    tones, (x, y), half = space_tones(style), (found['x'], found['y']), found['cell'] / 2
+    palette = np.array([tones[found['teams'][0]], tones[found['teams'][1]], tones['contested']], np.uint8)
+    (left, top), (right, bottom) = to_px((x[0] - half, y[-1] + half)), to_px((x[-1] + half, y[0] - half))
+    if right <= left or bottom <= top:
+        return
+    cells = palette[np.where(found['owner'] < 0, 2, found['owner'])][::-1]
+    layer = cv2.resize(cells, (right - left, bottom - top), interpolation=cv2.INTER_LINEAR)
+    x0, y0 = max(left, bounds[0], 0), max(top, bounds[1], 0)
+    x1, y1 = min(right, bounds[2], canvas.shape[1]), min(bottom, bounds[3], canvas.shape[0])
+    if x1 > x0 and y1 > y0:
+        canvas[y0:y1, x0:x1] = layer[y0 - top:y1 - top, x0 - left:x1 - left]
+
+
+def space_words(found):
+    """(tone key, text) of the numbers line: share of the map per team and contested, or why there is none."""
+    if found is None:
+        return [(None, 'space: not shown, fewer than two teams on the map')]
+    shares = [(t, f'{t} {found["shares"][t]:.0%}') for t in found['teams']]
+    how = 'with movement' if found['moving'] else 'by distance only'
+    return [(None, 'space, first there:'), *shares, ('contested', f'contested {found["contested"]:.0%}'),
+            (None, f'({how}; visible players only)')]
+
+
+def space_key(canvas, found, origin, width, size, style, path, rows=1):
+    """Numbers line of the space map from origin: a swatch in the map tone before each share; with rows=2 the part in
+    brackets moves to a second row when the line does not fit; text shrinks until each row fits. Swatches drawn in
+    place; text items for write."""
+    words, tones, text = space_words(found), space_tones(style), tuple(style['colours']['text'])
+    span = lambda part, s: sum(int(text_width(t, s, path) + 0.6 * s) + (int(1.2 * s) if k else 0) for k, t in part)
+    lines = [words[:-1], words[-1:]] if rows > 1 and len(words) > 1 and span(words, size) > width else [words]
+    items = []
+    for row, part in enumerate(lines):
+        x, y, shown = origin[0], origin[1] + row * int(1.2 * size), size
+        while shown > 10 and span(part, shown) > width:
+            shown -= 1
+        for key, piece in part:
+            if key:
+                box = (x, y + shown // 8), (x + int(0.9 * shown), y + int(1.05 * shown))
+                cv2.rectangle(canvas, *box, tones[key], -1)
+                cv2.rectangle(canvas, *box, tuple(style['colours']['header']), 1)
+                x += int(1.2 * shown)
+            items.append((piece, (x, y), shown, text, None))
+            x += int(text_width(piece, shown, path) + 0.6 * shown)
+    return items
+
+
+def draw_map(frame, links, style, root=Path('.'), holder=None, moving=False):
+    """Top-down view of the local ground map: x to the right, away from the camera upwards; no pitch markings. With
+    the space setting the background shows the team first at each spot, by distance or with `moving` velocities."""
     view, colours, path = style['map'], style['colours'], root / style['font']
     width, height, margin = view['width'], view['height'], view['margin_m']
     canvas = np.full((height, width, 3), colours['background'], np.uint8)
@@ -396,7 +473,8 @@ def draw_map(frame, links, style, root=Path('.'), holder=None):
     side, small, text = int(1.5 * size), int(0.8 * size), tuple(colours['text'])
     note = wrap(view['note'], small, width - 2 * side, path)
     items = [(t, (side, size // 3 + i * int(1.2 * small)), small, text, None) for i, t in enumerate(note)]
-    key_y = size // 3 + len(note) * int(1.2 * small) + size // 3
+    space_y = size // 3 + len(note) * int(1.2 * small)
+    key_y = space_y + bool(style.get('space')) * int(1.2 * small) + size // 3
     top, bottom = key_y + 2 * size, int(4 * size)
     points, every = map_points(frame)
     if not every:
@@ -409,6 +487,11 @@ def draw_map(frame, links, style, root=Path('.'), holder=None):
     scale = min(rooms[0] / (high[0] - low[0]), rooms[1] / (high[1] - low[1]))
     shift = [(room - (high[k] - low[k]) * scale) / 2 for k, room in enumerate(rooms)]
     to_px = lambda p: (int(side + shift[0] + (p[0] - low[0]) * scale), int(top + shift[1] + (high[1] - p[1]) * scale))
+    if style.get('space'):
+        found = space_of(frame, style, root, moving)
+        if found:
+            space_layer(canvas, found, to_px, (0, key_y + int(1.4 * small), width, height - int(2.2 * size)), style)
+        items += space_key(canvas, found, (side, space_y), width - 2 * side, small, style, path)
     outside = [i for i, p in points.items() if not (0 <= to_px(p)[0] < width and top <= to_px(p)[1] < height - bottom)]
     points = {i: to_px(p) for i, p in points.items() if i not in outside}
     shown = [l for l in links if l[0] in points and l[1] in points]

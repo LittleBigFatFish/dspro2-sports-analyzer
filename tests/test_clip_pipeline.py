@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from unittest import mock
 import cv2
 import numpy as np
 
+from scripts.render_clip import display_setup
 from sports_analyzer import clip_pipeline as cp
 from sports_analyzer.clip import load_settings, read_yaml
 from sports_analyzer.movement import BANDS
@@ -80,6 +82,16 @@ def item(n, closing=(), velocity=(2.0, 0.0)):
 
 
 class ClipPipelineTests(unittest.TestCase):
+    def test_video_map_follows_the_space_setting(self):
+        self.assertTrue(display_setup(ROOT / cp.CONFIG, ROOT)['video']['space'])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shutil.copytree(ROOT / 'configs', root / 'configs')
+            picture = read_yaml(ROOT / 'configs/picture.yaml')
+            picture['drawing']['space'] = False
+            (root / 'configs/picture.yaml').write_text(json.dumps(picture), encoding='utf-8')
+            self.assertFalse(display_setup(root / cp.CONFIG, root)['video']['space'])
+
     def test_limits_from_config(self):
         self.assertEqual(cp.clip_limits(), dict(max_seconds=20, default_seconds=10, max_mib=50,
                                                 formats=['mp4', 'mov', 'avi']))

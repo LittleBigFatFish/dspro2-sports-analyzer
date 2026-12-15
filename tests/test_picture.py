@@ -6,9 +6,9 @@ import numpy as np
 import yaml
 
 from sports_analyzer.picture import (ball_holder, bar_length, basic_texts, connect, coverage_row, dashes, draw_map,
-                                     draw_picture, draw_slide, draw_table, ink, link_kinds, map_points,
-                                     nearest_opponent, overlap, picture_frame, place_tags, sort_boxes, split_people,
-                                     table_groups, table_rows, wrap)
+                                     draw_picture, draw_slide, draw_table, fit, ink, link_kinds, map_points,
+                                     nearest_opponent, overlap, picture_frame, place_tags, sort_boxes, space_layer,
+                                     space_of, space_tones, space_words, split_people, table_groups, table_rows, wrap)
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = yaml.safe_load((ROOT / 'configs/picture.yaml').read_text(encoding='utf-8'))
@@ -333,6 +333,96 @@ class SlideTests(unittest.TestCase):
         self.assertEqual(table.shape, (300, 600, 3))
         full = draw_table(self.frame, self.texts, self.style, ROOT, self.kinds, 1)
         self.assertEqual(full.shape[1], self.style['table']['width'])
+
+
+def without_space(style):
+    """The drawing style as it was before the space setting."""
+    return {k: v for k, v in style.items() if not k.startswith('space')}
+
+
+class SpaceTests(unittest.TestCase):
+    def setUp(self):
+        self.style = CONFIG['drawing']
+        self.image, boxes = scene()
+        self.frame = picture_frame(self.image, boxes, SETTINGS, Ground())
+        self.links = [(1, 2, 'pass'), (6, 1, 'press'), (7, 3, 'mark')]
+        self.texts = {i: f'text of P{i}' for i in range(1, 10)}
+
+    def has(self, drawn, bgr):
+        return bool((drawn == bgr).all(2).any())
+
+    def area(self, drawn, bgr):
+        """Pixels in exactly this colour; edges of text and dots make a few of any grey."""
+        return int((drawn == bgr).all(2).sum())
+
+    def test_setting_is_on_with_its_config(self):
+        self.assertTrue(self.style['space'])
+        self.assertTrue((ROOT / self.style['space_config']).is_file())
+        self.assertLess(self.style['space_share'], 0.5)
+
+    def test_off_draws_as_before(self):
+        off = dict(self.style, space=False)
+        before = without_space(self.style)
+        self.assertTrue(np.array_equal(draw_map(self.frame, self.links, off, ROOT, 1),
+                                       draw_map(self.frame, self.links, before, ROOT, 1)))
+        self.assertTrue(np.array_equal(draw_slide(self.image, self.frame, self.texts, self.links, off, None, 't', 'c',
+                                                  ROOT),
+                                       draw_slide(self.image, self.frame, self.texts, self.links, before, None, 't',
+                                                  'c', ROOT)))
+        self.assertIsNone(space_of(self.frame, off, ROOT, False))
+
+    def test_on_changes_only_the_map_of_the_slide(self):
+        slide = self.style['slide']
+        on = draw_slide(self.image, self.frame, self.texts, self.links, self.style, None, 't', 'c', ROOT)
+        off = draw_slide(self.image, self.frame, self.texts, self.links, dict(self.style, space=False), None, 't',
+                         'c', ROOT)
+        top = slide['margin'] + int(1.5 * slide['title_size'])
+        bottom = slide['height'] - slide['margin'] - int(1.5 * slide['credit_size'])
+        picture = fit(draw_picture(self.image, self.frame, self.links, self.style, ROOT, 1),
+                      int(slide['width'] * slide['left']) - slide['margin'], bottom - top)
+        x0, high = 2 * slide['margin'] + picture.shape[1], int((bottom - top) * slide['map_share'])
+        ys, xs = np.nonzero((on != off).any(2))
+        self.assertGreater(len(ys), 0)
+        self.assertTrue(ys.min() >= top and ys.max() < top + high and xs.min() >= x0)
+        for key, tone in space_tones(self.style).items():
+            self.assertGreater(self.area(on, tone), 20 * self.area(off, tone) + 1000, key)
+
+    def test_map_tones_dots_stay_and_distance_only(self):
+        found = space_of(self.frame, self.style, ROOT, False)
+        self.assertEqual(found['teams'], ('left', 'right'))
+        self.assertFalse(found['moving'])
+        self.assertAlmostEqual(sum(found['shares'].values()) + found['contested'], 1.0)
+        drawn = draw_map(self.frame, self.links, self.style, ROOT, 1)
+        for key in ('left', 'right', 'ball'):
+            self.assertTrue(self.has(drawn, self.style['colours'][key]), key)
+        self.assertGreater(self.area(drawn, space_tones(self.style)['left']), 10000)
+
+    def test_numbers_line(self):
+        found = dict(teams=('left', 'right'), shares=dict(left=0.54, right=0.38), contested=0.08, moving=False)
+        self.assertEqual(space_words(found), [(None, 'space, first there:'), ('left', 'left 54%'),
+                                              ('right', 'right 38%'), ('contested', 'contested 8%'),
+                                              (None, '(by distance only; visible players only)')])
+        self.assertIn('with movement', space_words(dict(found, moving=True))[-1][1])
+        self.assertEqual(space_words(None), [(None, 'space: not shown, fewer than two teams on the map')])
+
+    def test_fewer_than_two_teams_no_background(self):
+        one = dict(self.frame, players=[dict(p, team='left' if p['team'] else None) for p in self.frame['players']])
+        self.assertIsNone(space_of(one, self.style, ROOT, False))
+        drawn = draw_map(one, [], self.style, ROOT)
+        self.assertTrue(all(self.area(drawn, tone) < 200 for tone in space_tones(self.style).values()))
+        self.assertFalse(np.array_equal(drawn, draw_map(one, [], dict(self.style, space=False), ROOT)))
+
+    def test_layer_far_side_up(self):
+        canvas = np.zeros((100, 100, 3), np.uint8)
+        found = dict(x=np.array([0.5, 1.5]), y=np.array([0.5, 1.5]), cell=1.0, teams=('left', 'right'),
+                     owner=np.array([[0, 0], [1, -1]], np.int8))
+        space_layer(canvas, found, lambda p: (int(40 * p[0] + 10), int(90 - 40 * p[1])), (0, 0, 100, 100),
+                    self.style)
+        tones = space_tones(self.style)
+        self.assertEqual(tuple(canvas[80, 20]), tones['left'])
+        self.assertEqual(tuple(canvas[20, 20]), tones['right'])
+        self.assertEqual(tuple(canvas[20, 80]), tones['contested'])
+        self.assertEqual(tuple(canvas[95, 50]), (0, 0, 0))
 
 
 class ConfigTests(unittest.TestCase):

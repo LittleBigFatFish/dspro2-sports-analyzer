@@ -32,13 +32,13 @@ from sports_analyzer.comparison import new_run_dir
 from sports_analyzer.dataset_preparation import git_state, sha256
 from sports_analyzer.flow import CAMERA_COLUMNS
 from sports_analyzer.movement import band_name, closing_down
-from sports_analyzer.picture import TEAMS, colour, connect, fit, ink, wrap, write
+from sports_analyzer.picture import TEAMS, colour, connect, fit, ink, space_key, space_layer, space_of, wrap, write
 from sports_analyzer.suggestions import load_settings as suggestion_settings, suggest
 from sports_analyzer.tracking import read_frames, read_video
 
 CODE = ('scripts/render_clip.py', 'scripts/analyze_clip.py', 'sports_analyzer/clip.py', 'sports_analyzer/ground.py',
         'sports_analyzer/movement.py', 'sports_analyzer/suggestions.py', 'sports_analyzer/situation.py',
-        'sports_analyzer/picture.py', 'sports_analyzer/flow.py', 'sports_analyzer/teams.py')
+        'sports_analyzer/picture.py', 'sports_analyzer/flow.py', 'sports_analyzer/teams.py', 'sports_analyzer/space.py')
 KINDS = ('pass', 'press', 'mark', 'closes')
 
 
@@ -138,10 +138,11 @@ def layout(video):
 
 
 def map_room(box, video):
-    """Room for the players inside the map rectangle: (left, top, width, height)."""
+    """Room for the players inside the map rectangle: (left, top, width, height); two rows less with the space line."""
     x, y, w, h = box
     size = video['map_text']
-    return x + size, y + int(2.2 * size), w - 2 * size, h - int(4.6 * size)
+    extra = 2 * int(1.2 * size) if video.get('space') else 0
+    return x + size, y + int(2.2 * size) + extra, w - 2 * size, h - int(4.6 * size) - extra
 
 
 def draw_boxes(canvas, m, origin, shape, factor, style, video, plain):
@@ -180,18 +181,26 @@ def draw_boxes(canvas, m, origin, shape, factor, style, video, plain):
 
 
 def draw_map(canvas, m, box, scale, centre, style, video, settings, plain):
-    """Players, ball, holder, links and movement on the fixed-scale map; text items for write."""
+    """Players, ball, holder, links and movement on the fixed-scale map, over the space background with the space
+    setting; text items for write."""
     x, y, w, h = box
     colours, size, text = style['colours'], video['map_text'], tuple(style['colours']['text'])
-    cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), tuple(colours['header']), 1)
     items = [('local ground map: one scale for the clip, centred on the players', (x + size, y + size // 2),
               size, text, None)]
     frame = m['frame']
     if plain or scale is None or centre is None:
+        cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), tuple(colours['header']), 1)
         why = 'camera cut' if frame['ground_map'] else 'ground map not usable'
         return items + [(f'no map in this frame: {why}', (x + size, y + h // 2), size, text, None)]
     rx, ry, rw, rh = map_room(box, video)
     to_px = lambda p: (int(rx + rw / 2 + (p[0] - centre[0]) * scale), int(ry + rh / 2 - (p[1] - centre[1]) * scale))
+    if video.get('space'):
+        found = space_of(frame, style, ROOT, True)
+        if found:
+            space_layer(canvas, found, to_px, (x + 1, ry - size // 2, x + w - 1, ry + rh + size // 2), style)
+        items += space_key(canvas, found, (x + size, y + size // 2 + int(1.2 * size)), w - 2 * size, size, style,
+                           ROOT / style['font'], 2)
+    cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), tuple(colours['header']), 1)
     inside = lambda q: rx - size <= q[0] <= rx + rw + size and ry - size <= q[1] <= ry + rh + size
     points = {p['id']: to_px(p['position']) for p in frame['players'] if p['position'] is not None}
     points = {k: q for k, q in points.items() if inside(q)}
@@ -333,6 +342,7 @@ def display_setup(config_path, root=ROOT):
     style = read_yaml(root / config['picture_config'])['drawing']
     style = dict(style, arrows=[*style['arrows'], 'closes'],
                  links=dict(style['links'], closes=config['drawing']['closes']))
+    video['space'] = bool(style.get('space'))
     tracking_config, teams_config = (read_yaml(root / config[k]) for k in ('tracking_config', 'teams_config'))
     return dict(config=config, video=video, settings=load_settings(config, root), style=style,
                 tracking_config=tracking_config, teams_config=teams_config,

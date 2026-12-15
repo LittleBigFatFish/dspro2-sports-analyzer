@@ -1,0 +1,116 @@
+# Paths are relative to the repository root, not to this YAML file.
+# Space control map (sports_analyzer.space), checked by scripts/evaluate_space.py.
+output: outputs/space
+rule:
+  # Starting values until --tune; the chosen block below wins where set.
+  reaction_s: 0.7
+  max_speed: 6.5
+  # Definition, not tuned: a spot is contested when the other team's fastest player is less than this much slower.
+  contested_s: 0.3
+  # Drawing settings, not tuned: cell size and the margin around the players' bounding box, metres.
+  cell_m: 1.0
+  margin_m: 5.0
+# Tried with --tune on the 12 SkillCorner tune matches only; picked by the AUC of the map with velocities.
+grid:
+  reaction_s: [0.0, 0.35, 0.7, 1.0]
+  max_speed: [5.0, 6.5, 8.0]
+# Frozen after --tune (outputs/space/20261214T145211034325Z, 10,012 tune passes, end spot at reception): AUC of the
+# map with velocities 0.884 with reaction 0.7 s (0.35 s: 0.881, 1.0 s: 0.873, 0 s: 0.868 = distance only). max_speed
+# scales all margins alike and cannot change the AUC (5, 6.5 and 8 give the same); kept at 6.5, it only sets how wide
+# the contested band is in metres. Checked again on the outcome-blind spot target_ahead: 0.35 s gives 0.8725, 0.7 s
+# 0.8700 (1.0 s: 0.857, 0 s: 0.862); the difference is under 0.005, so 0.7 s stays.
+chosen:
+  reaction_s: 0.7
+  max_speed: 6.5
+# Uncertainty: percentile interval over matches (SkillCorner) or clips (GSR) drawn with replacement.
+bootstrap: {draws: 1000, seed: 0, level: 0.95}
+passes:
+  # Holder settings and the SkillCorner split (skillcorner: tune, test).
+  analytics_config: configs/analytics.yaml
+  source: data/raw/skillcorner_opendata
+  # Velocity: position now minus position this many seconds before, same player and period, divided by the window.
+  velocity_window_s: 1.0
+  # Reception spot: the targeted player's tracked position when the next possession starts, at most this long after
+  # the pass; also the cap of the flight time H of the spots target_ahead and target_lead.
+  max_flight_s: 3.0
+  # Ball speed of H = distance passer to target at the pass / ball_speed: set from --tune (median over completed passes
+  # not capped of passer-to-reception distance over the elapsed time); a report run refuses null.
+  # Tune matches: 11.14 m/s over 8,123 passes; H median 1.32 s, 493 of 10,014 passes reach the 3 s cap.
+  ball_speed: 11.14
+map:
+  # Moments: window ends of the stored optical flow samples (annotated tracks, camera-compensated feet movement).
+  clip_config: configs/clip.yaml
+  tune:
+    gsr_train:
+      path: data/raw/sn_gsr_2025/train
+      # Annotated boxes every fifth frame (depths not used) and the flow samples of the 12 tuning clips.
+      depth_run: outputs/box_depth/20261210T135606143048Z
+      samples_run: outputs/flow_eval/20261206T221605814134Z
+  # Report sets, run once after the chosen block and the targets are frozen; boxes and samples as configs/clip.yaml.
+  report:
+    gsr_valid:
+      path: data/raw/sn_gsr_2025/valid
+      depth_run: outputs/box_depth/20261210T140110459978Z
+      samples_run: outputs/flow_eval/20261208T164627225540Z
+    gsr_test:
+      path: data/raw/sn_gsr_2025/test
+      depth_run: outputs/box_depth/20261210T140110459978Z
+      samples_run: outputs/flow_eval/20261208T164627225540Z
+# Limits set on 2026-12-14 from the tune numbers, before any report run (target_lead: gap +0.015 [0.011, 0.019],
+# own space +9.0 points; gsr_train: same 0.845, ratio 1.97, decided 0.990, share difference 0.030).
+# part passes: value of the summary row of the spot; part map: value of our map row of the dataset and mode.
+# kind min (>=) or max (<=).
+targets:
+  P1:
+    measure: AUC with velocities minus AUC by distance only, completed against failed passes
+    part: passes
+    spot: target_lead
+    value: auc_gap_v_d
+    kind: min
+    limit: 0.0
+  P2:
+    measure: lower end of the interval over matches of AUC with velocities minus AUC by distance only
+    part: passes
+    spot: target_lead
+    value: auc_gap_v_d_low
+    kind: min
+    limit: 0.0
+  P3:
+    measure: share of completed passes ending in the passer's team's space, with velocities minus by distance only
+    part: passes
+    spot: target_lead
+    value: completed_in_own_gap_v_d
+    kind: min
+    limit: 0.0
+  M1:
+    measure: spots with the same owner (team, team, contested), our map against the true map, with velocities
+    part: map
+    dataset: gsr_valid
+    mode: moving
+    value: same
+    kind: min
+    limit: 0.75
+  M2:
+    measure: same owner of our map over that of the more-players baseline, with velocities
+    part: map
+    dataset: gsr_valid
+    mode: moving
+    value: same_ratio
+    kind: min
+    limit: 1.5
+  M3:
+    measure: same owner where neither map says contested, with velocities
+    part: map
+    dataset: gsr_valid
+    mode: moving
+    value: same_decided
+    kind: min
+    limit: 0.95
+  M4:
+    measure: mean difference of each team's share of the area, with velocities
+    part: map
+    dataset: gsr_valid
+    mode: moving
+    value: share_diff
+    kind: max
+    limit: 0.05

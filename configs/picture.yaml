@@ -73,6 +73,14 @@ drawing:
     press: [0, 0, 0]
     mark: [230, 110, 255]
     default: [110, 110, 110]
+  # Map background: each cell in the tone of the team that reaches it first (sports_analyzer.space with the settings
+  # of space_config; by distance only in the picture mode, with the velocities in the clip mode), the team colour at
+  # space_share over the background; contested cells in the contested tone (BGR); plus one line with the shares.
+  # Visible players only. false: the maps as before.
+  space: true
+  space_config: configs/space.yaml
+  space_share: 0.3
+  space_contested: [60, 60, 60]
   map:
     # Size in pixels and the margin around the players, in metres.
     width: 1400

@@ -30,6 +30,7 @@ SUGGESTION_LIMITS = (
     'Striped shirts and goalkeepers can land in the wrong team; then the sentences are wrong.',
     'Without a ball found, every player only gets free, marked or under pressure.',
     'The definitions of pressure, marking and an open lane are ours.',
+    'The coloured space only counts visible players; in one picture it is by distance only.',
 )
 
 

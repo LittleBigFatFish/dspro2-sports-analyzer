@@ -26,6 +26,7 @@ HOW_TO_READ = (
     'Dashed pink line: mark.',
     'Orange arrow: closes down.',
     'Yellow box: ball holder.',
+    'Map background: the team that reaches each spot first, with movement; grey: contested.',
 )
 CLIP_LIMITS = (
     'The accuracy numbers in docs/player-suggestions.md were measured with annotated boxes and tracks.',
@@ -43,6 +44,7 @@ CLIP_LIMITS = (
     '22% of the pairs that really close are found, because not every pair is tracked with movement.',
     'A player tracked for less than one second gets his movement from the time he has (at least 0.4 s); '
     'that speed is rougher.',
+    'The coloured space only counts visible players; in one picture it is by distance only.',
 )
 
 
