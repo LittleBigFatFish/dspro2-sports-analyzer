@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from sports_analyzer.browser_video import browser_video
 from sports_analyzer.clip_pipeline import ClipError, analyse_clip, clip_limits, load_clip_pipeline
 
 LOGGER = logging.getLogger(__name__)
@@ -74,7 +75,11 @@ def run_analysis(data, name, start, seconds):
     try:
         with os.fdopen(handle, 'wb') as file:
             file.write(data)
-        return analyse_clip(clip_pipeline(), path, start=start, seconds=seconds, progress=progress)
+        result = analyse_clip(clip_pipeline(), path, start=start, seconds=seconds, progress=progress)
+        if result['codec'] != 'avc1':
+            progress(1.0, 'Preparing video for playback')
+        video, codec, warning = browser_video(result['video'], result['codec'])
+        return dict(result, video=video, codec=codec, playback_warning=warning)
     finally:
         Path(path).unlink(missing_ok=True)
         bar.empty()
@@ -105,7 +110,10 @@ def show_moment(moments):
 
 
 def show_result(result):
-    st.video(result['video'], format='video/mp4')
+    if result.get('playback_warning'):
+        st.warning(result['playback_warning'])
+    else:
+        st.video(result['video'], format='video/mp4')
     st.caption(f"{result['frames']} frames at {result['fps']:.0f} fps, "
                f"{result['seconds_rendered']:.0f} s rendered, codec {result['codec']}")
     st.download_button('Download video', data=result['video'], file_name='football-clip-suggestions.mp4',
@@ -178,7 +186,7 @@ def main():
 
     start_column, seconds_column = st.columns(2)
     start = start_column.number_input('Start second', min_value=0.0, value=0.0, step=1.0)
-    seconds = seconds_column.slider('Seconds to analyse', 1, limits['max_seconds'],
+    seconds = seconds_column.slider('Seconds to analyse', 2, limits['max_seconds'],
                                     limits['default_seconds'])
     st.caption('Fine-tuned YOLO26n with ByteTrack, team split by shirt colour, optical flow and the '
                'rules, with fixed settings from the configs. Takes about one to three minutes on the CPU.')
