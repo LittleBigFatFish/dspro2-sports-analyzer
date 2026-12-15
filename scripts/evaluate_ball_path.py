@@ -10,7 +10,6 @@ frozen chosen block and judges the targets of the config.
 from argparse import ArgumentParser
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from configparser import ConfigParser
 from datetime import datetime, timezone
 from pathlib import Path
 import json
@@ -29,72 +28,22 @@ from scripts.build_gsr_view import write_csv
 from scripts.evaluate_flow import share, tidy
 from scripts.evaluate_team_split import gsr_frames, tracking_frames
 from scripts.run_flow import environment
+from scripts.run_possession import clip_fps
 from scripts.run_tracking import shown
 from sports_analyzer import gsr, soccernet
-from sports_analyzer.analytics import HOLDER_ROLES, centre, feet, holder, interpolate_ball, nearest
+from sports_analyzer.analytics import centre, holder, interpolate_ball
 from sports_analyzer.ball_path import ball_path, frame_heights
 from sports_analyzer.comparison import new_run_dir
 from sports_analyzer.dataset_preparation import git_state, sha256
+from sports_analyzer.possession import annotated_people, choose_ball, person, reference_ball
 
-CODE = ('scripts/evaluate_ball_path.py', 'sports_analyzer/ball_path.py', 'sports_analyzer/analytics.py')
-TEAM_NAMES = ('left', 'right')
+CODE = ('scripts/evaluate_ball_path.py', 'sports_analyzer/ball_path.py', 'sports_analyzer/analytics.py',
+        'sports_analyzer/possession.py')
 KEYS = ('max_gap', 'jump', 'start_score', 'keep_score')
 HOLDERS = ('same', 'other', 'truth_only', 'ours_only', 'none')
 BALLS = ('right', 'wrong', 'missing', 'false', 'empty')
 WAYS = ('today', 'low', 'interpolated', 'interpolated_long')
 CREDIT = dict(labels='SoccerNet Tracking 2023 and SoccerNet GSR 2025 annotations')
-
-
-def clip_fps(form, clip_dir):
-    if form == 'gsr':
-        return float(gsr.read_clip(clip_dir)['info']['frame_rate'])
-    parser = ConfigParser(interpolation=None)
-    if not parser.read(Path(clip_dir) / 'seqinfo.ini', encoding='utf-8'):
-        raise FileNotFoundError(f'Missing {Path(clip_dir) / "seqinfo.ini"}')
-    return float(parser['Sequence']['frameRate'])
-
-
-def choose_ball(balls, min_score):
-    """Highest-scoring ball box per frame at `min_score` or more, {frame: (x1, y1, x2, y2)}; the first wins a tie."""
-    chosen, best = {}, {}
-    for frame, x1, y1, x2, y2, score in np.asarray(balls, float).reshape(-1, 6).tolist():
-        frame = int(frame)
-        if score >= min_score and score > best.get(frame, -np.inf):
-            chosen[frame], best[frame] = (x1, y1, x2, y2), score
-    return chosen
-
-
-def annotated_people(truth):
-    """Players and goalkeepers with their team (None if not left or right), and every ball as (track, xyxy) per frame.
-
-    `truth` maps a frame to (track, kind, team, xyxy) rows as scripts/evaluate_team_split.py reads them.
-    """
-    people, balls = defaultdict(list), defaultdict(list)
-    for frame, rows in truth.items():
-        for track, kind, team, xyxy in rows:
-            if xyxy is None:
-                continue
-            if kind in HOLDER_ROLES:
-                people[frame].append((track, team if team in TEAM_NAMES else None, kind, tuple(xyxy)))
-            elif kind == 'ball':
-                balls[frame].append((track, tuple(xyxy)))
-    return dict(people), dict(balls)
-
-
-def person(track, team, role, xyxy):
-    position, height = feet(xyxy)
-    return dict(id=track, team=team, role=role, position=position, height=height)
-
-
-def ball_key(track, xyxy, people):
-    """Sort key of an annotated ball: distance to the nearest person in player heights, then the lower track."""
-    distance = nearest(dict(ball=centre(xyxy), players=[person(*p) for p in people]), 'image')[1]
-    return math.inf if distance is None else distance, track is None, track or 0
-
-
-def reference_ball(people, balls):
-    """One annotated ball box per frame by ball_key, whatever the order of the annotation file."""
-    return {f: min(rows, key=lambda r: ball_key(*r, people.get(f, [])))[1] for f, rows in balls.items()}
 
 
 def read_yaml(path):
@@ -294,7 +243,7 @@ def main():
                     arguments={k: str(v) for k, v in vars(args).items()},
                     definitions=dict(
                         truth='annotated ball per frame, of several the one nearest to an annotated player '
-                              '(reference_ball); its box centre',
+                              '(possession.reference_ball); its box centre',
                         today=f'best ball box per frame from {today}', low='best ball box per frame from the lowest '
                         'stored confidence', interpolated=f'analytics.interpolate_ball on today, gaps up to '
                         f'{image["ball_gap"]} s, one period', interpolated_long=f'the same with gaps up to '
