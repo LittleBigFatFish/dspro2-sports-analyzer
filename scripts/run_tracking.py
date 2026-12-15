@@ -2,6 +2,7 @@
 
 Clips already written to the run folder are skipped, so `--resume <run folder>` continues a stopped run.
 Video datasets (video_datasets in the config, run with --datasets) are decoded in order from frame 1.
+Use --video for a single local clip without dataset annotations.
 """
 from argparse import ArgumentParser
 from datetime import datetime, timezone
@@ -31,6 +32,7 @@ from sports_analyzer.tracking import (BALL_COLUMNS, DETECTION_COLUMNS, TRACK_COL
 
 CODE = ('scripts/run_tracking.py', 'sports_analyzer/tracking.py', 'sports_analyzer/soccernet.py',
         'sports_analyzer/gsr.py', 'sports_analyzer/sportsaction.py')
+LOCAL_VIDEO = 'local_video'
 CREDIT = dict(method='ByteTrack, as shipped with Ultralytics (ultralytics.trackers.byte_tracker.BYTETracker)',
               citation='Zhang et al., "ByteTrack: Multi-Object Tracking by Associating Every Detection Box", ECCV 2022',
               repository='https://github.com/ifzhang/ByteTrack')
@@ -89,7 +91,8 @@ def run_video(model, tracker, detector, classes, ball, job, target):
     temporary = out.with_name(f'{out.stem}.tmp.npz')
     np.savez_compressed(temporary, tracks=tracks, detections=detections, balls=balls, shape=np.array(seen[0][1]))
     os.replace(temporary, out)
-    record = dict(dataset=dataset, clip=path.stem, game=sportsaction.source_video(f'{path.parent.name}/{path.stem}'),
+    game = None if dataset == LOCAL_VIDEO else sportsaction.source_video(f'{path.parent.name}/{path.stem}')
+    record = dict(dataset=dataset, clip=path.stem, game=game,
                   frames=len(seen), first_frame=seen[0][0], last_frame=seen[-1][0], annotated_frames=annotated,
                   tracks=len(np.unique(tracks[:, 1])), track_boxes=len(tracks), detections=len(detections),
                   balls=len(balls), seconds=round(seconds, 2), fps=round(len(seen) / seconds, 1),
@@ -157,18 +160,44 @@ def run_clip(model, tracker, detector, classes, ball, job, target):
 def main():
     parser = ArgumentParser()
     parser.add_argument('--config', type=Path, default=ROOT / 'configs/tracking.yaml')
-    parser.add_argument('--datasets', nargs='+', help='dataset names; default all from the config')
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument('--datasets', nargs='+', help='dataset names; default all from the config')
+    inputs.add_argument('--video', type=Path, help='single local clip; no dataset annotations required')
     parser.add_argument('--limit', type=int, help='first n clips per dataset only, for a trial')
     parser.add_argument('--resume', type=Path, help='existing run folder; clips already written are skipped')
     parser.add_argument('--output', type=Path, help='run folder root; default output from the config')
     args = parser.parse_args()
+    if args.video is not None and (args.resume is not None or args.limit is not None):
+        parser.error('--video starts a new single-clip run; omit --resume and --limit')
     start = time.perf_counter()
-    check_lap()
     config = yaml.safe_load(args.config.read_text(encoding='utf-8'))
     teams_path = ROOT / config['teams_config']
-    datasets = yaml.safe_load(teams_path.read_text(encoding='utf-8'))['datasets']
-    datasets = {**datasets, **config.get('video_datasets', {})}
-    names = args.datasets or config['datasets']
+    jobs = []
+    if args.video is not None:
+        path = args.video.resolve()
+        if not path.is_file():
+            parser.error(f'Local video does not exist: {path}')
+        jobs.append((LOCAL_VIDEO, 'video', path, None))
+        sources = {LOCAL_VIDEO: dict(title='Local video', use='visual review only',
+                                     format='video', ground_truth=False)}
+    else:
+        datasets = yaml.safe_load(teams_path.read_text(encoding='utf-8'))['datasets']
+        datasets = {**datasets, **config.get('video_datasets', {})}
+        names = args.datasets or config['datasets']
+        sources = {}
+        for name in names:
+            spec = datasets[name]
+            if spec['format'] == 'video':
+                jobs += [(name, 'video', p, n) for p, n in video_files(spec)[:args.limit]]
+            else:
+                reader = soccernet if spec['format'] == 'tracking' else gsr
+                dirs = reader.clip_dirs(ROOT / spec['path'])
+                jobs += [(name, spec['format'], d) for d in dirs[:args.limit]]
+            sources[name] = dict(source_record(spec), title=spec['title'], use=spec['use'],
+                                 **annotation_record(spec))
+    if not jobs:
+        parser.error('No clips were selected')
+    check_lap()
     tracker_path = ROOT / config['tracker']
     tracker_config = tracker_settings(tracker_path)
     detector = config['detector']
@@ -193,20 +222,11 @@ def main():
         old = json.loads(manifest_path.read_text(encoding='utf-8'))['settings']
         if json.loads(json.dumps(settings)) != old:
             raise ValueError(f'{shown(target)} was written with other settings; start a new run instead')
-    jobs = []
-    for name in names:
-        spec = datasets[name]
-        if spec['format'] == 'video':
-            jobs += [(name, 'video', p, n) for p, n in video_files(spec)[:args.limit]]
-            continue
-        dirs = (soccernet if spec['format'] == 'tracking' else gsr).clip_dirs(ROOT / spec['path'])
-        jobs += [(name, spec['format'], d) for d in dirs[:args.limit]]
     manifest = dict(settings=settings, complete=False, config=shown(args.config), config_sha256=sha256(args.config),
                     teams_config=config['teams_config'], teams_config_sha256=sha256(teams_path),
                     code_sha256={p: sha256(ROOT / p) for p in CODE}, git=git_state(),
                     environment=environment(detector['device']), credit=CREDIT,
-                    sources={n: dict(source_record(datasets[n]), title=datasets[n]['title'], use=datasets[n]['use'],
-                                     **annotation_record(datasets[n])) for n in names},
+                    sources=sources,
                     arguments={k: str(v) for k, v in vars(args).items()}, started_utc=datetime.now(timezone.utc).isoformat())
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     tracker = new_tracker(tracker_config)

@@ -1,7 +1,8 @@
 import unittest
 
 from sports_analyzer.analytics import (centre, feet, goal_mouth_events, goal_side, holder, holders, holding,
-                                       interpolate_ball, known_teams, nearest, pass_counts, passes, possessions)
+                                       interpolate_ball, known_teams, nearest, pass_counts, passes, possessions,
+                                       supported_ball_centres, video_possession)
 
 FPS = 10
 TEAMS = {'a1': 'home', 'a2': 'home', 'b1': 'away'}
@@ -122,6 +123,40 @@ class SequenceTests(unittest.TestCase):
         filled = interpolate_ball(frames, 0.2, FPS)
         segments = possessions(holders(filled, 0.5, 'image'), 0.3, FPS)
         self.assertEqual([t['kind'] for t in passes(segments, teams, 5.0, FPS)], ['pass'])
+
+
+class VideoPossessionTests(unittest.TestCase):
+    def test_ball_gate_rejects_isolated_and_ambiguous_boxes(self):
+        ball = ((0, 0, 4, 4), 0.9)
+        neighbour = ((1, 0, 5, 4), 0.8)
+        far = ((40, 40, 44, 44), 0.9)
+        self.assertEqual(supported_ball_centres(
+            [[far], [], [ball], [neighbour], [ball, far], [ball]],
+            min_confidence=0.25, max_step=5),
+            [None, None, (2, 2), (3, 2), None, None])
+
+    def test_unknown_breaks_hold_and_free_is_separate(self):
+        players = [player('a1', 0, 0, 'team_1', height=20),
+                   player('b1', 40, 0, 'team_2', height=20)]
+        balls = [(0, 0), (0, 0), None, (0, 0), (20, 0), (40, 0), (40, 0)]
+        result = video_possession([frame(i, ball, players) for i, ball in enumerate(balls, 1)],
+                                  fps=10, radius=0.5, hold=0.2)
+        self.assertEqual([(r['start_frame'], r['end_frame_exclusive'], r['state'])
+                          for r in result['intervals']],
+                         [(1, 3, 'team_1'), (3, 5, 'unknown'), (5, 6, 'free'), (6, 8, 'team_2')])
+        self.assertEqual(result['intervals'][-1]['end_s'], 0.7)
+        self.assertEqual(result['team_shares'], {'team_1': 0.5, 'team_2': 0.5})
+        self.assertEqual(result['coverage'], 4 / 7)
+
+    def test_missing_team_stays_unknown_and_zero_coverage_has_no_shares(self):
+        players = [player('unknown', 0, 0, height=20),
+                   player('a1', 4, 0, 'team_1', height=20)]
+        result = video_possession([frame(1, (0, 0), players)], fps=10, radius=0.5, hold=0.1)
+        self.assertEqual(result['team_shares'], {'team_1': None, 'team_2': None})
+        self.assertEqual(result['coverage'], 0)
+        self.assertEqual(result['seconds']['unknown'], 0.1)
+        with self.assertRaisesRegex(ValueError, 'consecutive'):
+            video_possession([frame(2, None)], fps=10, radius=0.5, hold=0.1)
 
 
 class GoalTests(unittest.TestCase):
