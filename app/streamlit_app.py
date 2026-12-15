@@ -238,6 +238,7 @@ if __name__ == '__main__':
     page = st.navigation([
         st.Page(photo, title='Photo', default=True),
         st.Page('pages/video.py', title='Video', url_path='Video'),
-    ], position='top')
-    st.set_page_config(page_title='Sports Analyzer', page_icon='⚽', layout='wide')
+    ], position='sidebar')
+    st.set_page_config(page_title='Sports Analyzer', page_icon='⚽', layout='wide',
+                       initial_sidebar_state='expanded')
     page.run()

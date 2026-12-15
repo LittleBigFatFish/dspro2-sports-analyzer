@@ -31,6 +31,12 @@ Retain the exact Git commit, prepared inputs and outputs used for the rehearsal.
 
 ## Possession evidence
 
+Select **Video** in the sidebar and choose a continuous shot. Review estimated possession, coverage and the
+intervals under **Possession timeline**. The share denominator is assigned time. Coverage uses all source
+frames. Left and right correspond to the clip-local team labels. The app suppresses team shares when no
+control is assigned and skips possession when a cut is detected. Exported times start at the selected segment.
+Use the matching trimmed segment for replay.
+
 Open `app/possession_replay.html` in a modern browser. Select a `possession.json` from Johan's single-shot
 baseline and the matching original video. The replay shows each estimated state over time. Seek with the
 timeline or scrubber. It recalculates coverage from the exported intervals and displays team shares when

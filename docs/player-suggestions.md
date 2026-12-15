@@ -69,7 +69,7 @@ python -m unittest tests.test_ground tests.test_situation tests.test_pass_option
 The local web app (`py -3.12 scripts/setup.py app`) runs both modes on the CPU. Uploads stay in session memory; a clip is written to a temporary file for the pipeline and deleted right after.
 
 - Picture section, below the detector result of the main page: the button "Analyse space and pressure" gives the slide (marked picture, top-down map, grouped table), a table with one row per player (tag, team, kind, sentence), the notes of the picture and the time of each step. Slide and table can be downloaded.
-- Clip page, "Video" in the top navigation: a start second and up to 20 seconds of the uploaded clip are tracked. The page shows the rendered video, the movement per player (share of each speed band, who closes down whom), the closing-down events, and for each second the ball holder, the counts and the sentence and movement state per player. A legend explains the arrows and boxes.
+- Clip page, "Video" in the sidebar: a start second and up to 20 seconds of the uploaded clip are tracked. The page shows the rendered video, the movement per player (share of each speed band, who closes down whom), the closing-down events, and for each second the ball holder, the counts and the sentence and movement state per player. A legend explains the arrows and boxes.
 
 Time on the CPU for 10 seconds of 720p video (250 frames): about one minute in total (54 to 93 s in three runs), of which detecting and tracking takes more than half, the camera movement 5 to 12 s, rules and video 17 to 25 s. The accuracy numbers of this page were measured with annotated boxes and tracks; with the tracker of the page, tracks break, a player can get a new tag, and 19% of the player-frames of the test clip had no movement because their track was younger than one second.
 
@@ -243,7 +243,7 @@ Possession and pass counts over a clip (`sports_analyzer/possession.py`, `script
 | Clips with the pass count within 1 | 74% | 64% | 77% |
 | Same for a fixed guess of 2 passes | 70% | 67% | 59% |
 
-Target on GSR valid: share within 10 points in 70% of the clips, missed. On GSR valid the ball box is there in 57% of the frames (train 69%), and a 30 second clip has only 3 to 7 possessions: one missed short possession or one holder with the wrong team is carried on for hundreds of frames. On true positions the same rule works (`scripts/evaluate_skillcorner.py`), so the limit is the ball and single team errors, not the rule. Possession is not shown on the page.
+Target on GSR valid: share within 10 points in 70% of the clips, missed. On GSR valid the ball box is there in 57% of the frames (train 69%), and a 30 second clip has only 3 to 7 possessions: one missed short possession or one holder with the wrong team is carried on for hundreds of frames. On true positions the same rule works (`scripts/evaluate_skillcorner.py`), so the limit is the ball and single team errors, not the rule. The Video page uses the separate sustained-control estimate described in [the baseline](possession-baseline.md).
 
 Where it runs today from stored runs: GSR valid (58 clips, own tracks) and MultiSports val (132 clips). SoccerNet Tracking needs an optical flow run over its tracks. The Football Image Dataset and Soccana are single pictures (picture mode), SkillCorner has no video.
 

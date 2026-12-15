@@ -1,5 +1,6 @@
 """Video analysis: movement, closing down and one suggestion per player for an uploaded video clip."""
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -109,6 +110,32 @@ def show_moment(moments):
     st.caption(f"Notes: {'; '.join(moment['notes']) or 'nothing missing'}")
 
 
+def show_possession(report):
+    st.subheader('Estimated possession')
+    if report is None:
+        st.info('Camera cut detected. Select a continuous shot for possession analysis.')
+        return
+    left, right, coverage = st.columns(3)
+    for column, label, key in ((left, 'Left team', 'team_1'), (right, 'Right team', 'team_2')):
+        share = report['team_shares'][key]
+        column.metric(label, '—' if share is None else f'{share:.1%}')
+    coverage.metric('Coverage', f"{report['coverage']:.1%}")
+    seconds = report['seconds']
+    st.caption(f"Assigned {seconds['team_1'] + seconds['team_2']:.2f} s · "
+               f"Free {seconds['free']:.2f} s · Unknown {seconds['unknown']:.2f} s")
+    if report['coverage'] == 0:
+        st.info('No sustained control could be assigned to a team in this segment.')
+    st.caption('Shares use assigned time. Coverage measures assigned time across the entire segment. '
+               'Left and right refer to average team positions in this clip.')
+    with st.expander('Possession timeline'):
+        st.caption('Times are relative to the analysed segment.')
+        labels = dict(team_1='Left team', team_2='Right team', unknown='Unknown', free='Free')
+        st.dataframe([{'Start (s)': round(row['start_s'], 3), 'End (s)': round(row['end_s'], 3),
+                       'State': labels[row['state']]} for row in report['intervals']], hide_index=True)
+        st.download_button('Download possession JSON', json.dumps(report, indent=2),
+                           file_name='possession.json', mime='application/json', on_click='ignore')
+
+
 def show_result(result):
     if result.get('playback_warning'):
         st.warning(result['playback_warning'])
@@ -124,6 +151,9 @@ def show_result(result):
     events.metric('Closing-down events', len(result['events']))
     duration.metric('Video analysed', f"{result['seconds_rendered']:g} s")
     st.caption('A player can receive a new tag when tracking breaks.')
+
+    if 'possession' in result:
+        show_possession(result['possession'])
 
     st.subheader('Movement per player')
     st.caption('Percentages show the share of classified movement samples in each speed band.')
@@ -174,6 +204,13 @@ def main():
              'Select a moment to explore individual passing and marking options.')
 
     limits = clip_limits(ROOT)
+    with st.sidebar:
+        st.header('Video settings')
+        start = st.number_input('Start second', min_value=0.0, value=0.0, step=1.0)
+        seconds = st.slider('Seconds to analyse', 2, limits['max_seconds'], limits['default_seconds'])
+        st.caption('Fine-tuned YOLO26n · ByteTrack · Optical flow · CPU')
+        st.caption('Choose a continuous shot for the possession estimate.')
+
     # The server limit of the launcher caps the upload as well.
     max_mib = min(limits['max_mib'], st.get_option('server.maxUploadSize'))
     uploaded = st.file_uploader('Choose a video clip', type=limits['formats'], max_upload_size=max_mib)
@@ -190,12 +227,6 @@ def main():
     if st.session_state.get('clip_upload_id') != upload_id:
         st.session_state.pop('clip_result', None)
         st.session_state.clip_upload_id = upload_id
-
-    start_column, seconds_column = st.columns(2)
-    start = start_column.number_input('Start second', min_value=0.0, value=0.0, step=1.0)
-    seconds = seconds_column.slider('Seconds to analyse', 2, limits['max_seconds'],
-                                    limits['default_seconds'])
-    st.caption('Fine-tuned YOLO26n · ByteTrack · Optical flow · CPU')
 
     if st.button('Analyse video', type='primary'):
         st.session_state.pop('clip_result', None)
