@@ -29,6 +29,19 @@ run as a precomputed fallback. Rehearse live uploads in both Streamlit pages on 
 Check that the video plays in the browser, the map and player table render, and the clip fits the time budget.
 Retain the exact Git commit, prepared inputs and outputs used for the rehearsal.
 
+## Player distances in a photo
+
+Upload the original match photo. Select **Analyse space and pressure** and open **Player distances**.
+Compare the same player ID in the image and on the local ground map. Each line connects a player to
+their nearest visible opponent. A shared line can represent two choices. The table shows the direction
+of each choice and its estimated distance. Both PNG downloads use the same detections as the tactical
+overview. No extra model run is needed. With a usable map, the rehearsal also saves
+`football-photo-distances.png` and `football-ground-distances.png` for offline use.
+
+The map estimates relative positions from one view. Camera angle, missed players and incorrect team
+assignments can change the result. The [photo benchmark](player-suggestions.md#whole-pipeline-with-our-own-detections)
+measures matched pairs on sampled SoccerNet GSR frames. The annotated-box benchmark tests the map separately.
+
 ## Possession evidence
 
 Select **Video** in the sidebar and choose a continuous shot. Review estimated possession, coverage and the

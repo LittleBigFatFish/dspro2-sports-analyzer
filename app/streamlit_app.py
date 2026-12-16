@@ -65,12 +65,41 @@ def suggestion_pipeline():
     return load_pipeline(ROOT, device='cpu')
 
 
+def show_distances(view):
+    st.caption('The same player IDs appear in both views. Lines connect each player to their nearest '
+               'visible opponent. The table shows who is nearest to whom.')
+    if view is None:
+        st.info('No player could be placed on the ground map. Try a wider view with more players.')
+        return
+
+    photo, ground = st.columns(2)
+    for column, title, key in ((photo, 'Match photo', 'photo'), (ground, 'Local ground map', 'ground')):
+        with column:
+            st.write(f'**{title}**')
+            st.image(view[key], width='stretch')
+            st.download_button(f'Download {title.lower()} as PNG', data=view[key],
+                               file_name=f'football-{key}-distances.png', mime='image/png', on_click='ignore')
+
+    st.caption('Distances are estimates from one camera. The map shows relative positions, '
+               'without pitch coordinates. Missing positions or team assignments leave gaps in the table.')
+    if any(row['Nearest opponent'] is not None for row in view['rows']):
+        st.dataframe(view['rows'], hide_index=True)
+    else:
+        st.info('No opposing pair could be placed. Check the team split and the visible players.')
+    with st.expander('How accurate are these estimates?'):
+        st.write('On 1,470 sampled SoccerNet GSR test frames, our photo pipeline had a median relative '
+                 'distance error of 9.3% on matched pairs. The nearest opponent agreed with the reference '
+                 'in 81.8% of the comparisons.')
+        st.caption('These are benchmark results across many photos. They cannot tell us the error in this photo.')
+
+
 def show_suggestions(image, name):
     st.subheader('Tactical analysis')
     settings = fixed_settings(ROOT)
     st.caption(f"Fine-tuned YOLO26n from our training run with fixed settings: "
                f"input size {settings['imgsz']}, person confidence {settings['person_confidence']}, "
                f"ball confidence {settings['ball_confidence']}. Takes some seconds on the CPU.")
+    st.caption('Analyse space and pressure to compare the photo and the ground map under Player distances.')
     if st.button('Analyse space and pressure'):
         st.session_state.pop('suggestions', None)
         try:
@@ -79,7 +108,7 @@ def show_suggestions(image, name):
                 st.session_state.suggestions = {
                     'png': slide_png(result['slide']), 'rows': result['rows'],
                     'csv': rows_csv(result['rows']), 'notes': result['notes'],
-                    'seconds': result['seconds'],
+                    'seconds': result['seconds'], 'distances': result['distances'],
                 }
         except PipelineError as exc:
             st.error(str(exc))
@@ -92,12 +121,16 @@ def show_suggestions(image, name):
     suggestions = st.session_state.get('suggestions')
     if suggestions is None:
         return
-    st.image(suggestions['png'], width='stretch')
-    st.download_button('Download slide as PNG', data=suggestions['png'],
-                       file_name='football-suggestions.png', mime='image/png', on_click='ignore')
-    st.dataframe(suggestions['rows'], hide_index=True)
-    st.download_button('Download table as CSV', data=suggestions['csv'],
-                       file_name='football-suggestions.csv', mime='text/csv', on_click='ignore')
+    overview, distances = st.tabs(['Tactical overview', 'Player distances'])
+    with distances:
+        show_distances(suggestions['distances'])
+    with overview:
+        st.image(suggestions['png'], width='stretch')
+        st.download_button('Download slide as PNG', data=suggestions['png'],
+                           file_name='football-suggestions.png', mime='image/png', on_click='ignore')
+        st.dataframe(suggestions['rows'], hide_index=True)
+        st.download_button('Download table as CSV', data=suggestions['csv'],
+                           file_name='football-suggestions.csv', mime='text/csv', on_click='ignore')
     st.write(f"Notes: {'; '.join(suggestions['notes']) or 'nothing missing'}")
     seconds = suggestions['seconds']
     detector_column, depth_column, rules_column = st.columns(3)
@@ -111,7 +144,7 @@ def show_suggestions(image, name):
 def photo():
     st.title('Sports Analyzer')
     st.subheader('Photo analysis')
-    st.write('Detect players, referees and the ball, then explore pressure, passing options and space control.')
+    st.write('Detect players, referees and the ball, then explore distances, pressure and passing options.')
 
     with st.sidebar:
         st.header('Object detection')

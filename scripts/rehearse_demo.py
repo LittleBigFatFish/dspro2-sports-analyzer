@@ -53,6 +53,9 @@ def main():
                                 args.image.name)
         (output / 'suggestions.png').write_bytes(slide_png(image['slide']))
         (output / 'players.csv').write_bytes(rows_csv(image['rows']))
+        if image['distances'] is not None:
+            for key in ('photo', 'ground'):
+                (output / f'football-{key}-distances.png').write_bytes(image['distances'][key])
         print(f'Image: {len(image["rows"])} player rows in {image["seconds"]["total"]:.2f} s', flush=True)
 
     last_message = None

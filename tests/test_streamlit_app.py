@@ -131,6 +131,7 @@ class StreamlitAppTests(unittest.TestCase):
     def suggestions(self):
         rows = [{'tag': 'P1', 'team': 'left', 'role': 'player', 'kind': 'free', 'text': 'free'}]
         return {'slide': np.zeros((90, 160, 3), np.uint8), 'rows': rows, 'notes': ['no ball'],
+                'distances': None,
                 'seconds': {'detector': 1.2, 'depth': .3, 'rules_and_drawing': .2, 'total': 1.7}}
 
     def suggest_button(self, app):
@@ -166,6 +167,24 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertNotIn('suggestions', app.session_state)
         self.assertEqual(len(app.dataframe), 0)
+
+    def test_distance_view_reuses_analysis(self):
+        st.cache_resource.clear()
+        result = self.suggestions()
+        png = self.upload().getvalue()
+        result['distances'] = dict(photo=png, ground=png, rows=[
+            {'Player': 'P1', 'Nearest opponent': 'P2', 'Estimated distance (m)': 5.0}])
+        with patch('streamlit.file_uploader', return_value=self.upload()), \
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
+                patch('sports_analyzer.picture_pipeline.load_pipeline', return_value='pipeline'), \
+                patch('sports_analyzer.picture_pipeline.analyse_picture', return_value=result) as run:
+            app = AppTest.from_file(str(APP)).run()
+            self.suggest_button(app).click().run()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual([tab.label for tab in app.tabs], ['Tactical overview', 'Player distances'])
+            self.assertEqual(len(app.dataframe), 2)
+            self.assertEqual(run.call_count, 1)
 
     def test_suggestions_missing_weights(self):
         st.cache_resource.clear()
