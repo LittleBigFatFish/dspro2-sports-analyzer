@@ -1,6 +1,45 @@
 # Sports Analyzer
 
-Football object detection for HSLU Data Science Project 2, autumn 2026. Johan Roth and Timo Tran.
+Johan Roth and Timo Tran · HSLU Data Science Project 2 · Autumn 2026
+
+We built Sports Analyzer for coaches who record matches with one camera and have no tracking provider.
+A coach can review player spacing in a photo, follow runs in a short clip and inspect the evidence
+behind a possession estimate. Our tests found that missed balls and incorrect team assignments
+still make automated match totals unreliable.
+
+[Data sheet](docs/datasheet/datasheet.md) · [AI Canvas](docs/ai_canvas/ai_canvas.md) ·
+[Photo and video walkthrough](docs/presentation-demo.md) · [Baseline](BASELINE_SETUP.md)
+
+## Results
+
+![Ball AP50 ranges from 0.173 for pretrained YOLOv8n to 0.331 for YOLO26n trained on Football and Tracking](docs/ball-ap50.svg)
+
+We chose the combined model on 631 validation images. On six separate SoccerNet games, adding Soccana
+increased ball recall from 37.0% to 38.8% at confidence 0.25. We gained 56 correct detections and
+132 false positives. The training set size and sources changed together.
+
+[Detector scores](docs/detectors-1280.csv) come from scoring run `20261206T160744119388Z`,
+dataset `soccernet_report_games`, group `all`, default variant at 1,280 pixels. The means use
+ball and person, including referees in person. See the [architecture comparison](docs/wp02-architecture-benchmark.md)
+for the split, timing protocol and pretrained runs.
+
+| Question | Observation | Scope |
+| --- | --- | --- |
+| Does camera compensation help? | Speed RMSE fell from 2.90 to 0.91 m/s. | [GSR validation, annotated tracks](docs/optical-flow.md) |
+| Does depth improve near/far ordering? | Depth matched 82 of 89 clear pairs and footpoints matched 83. | [One clip, 36 unclear pairs excluded](docs/wp14-depth-validation.md) |
+| Can we estimate possession from our own tracks? | 15 of 54 eligible clips were within ten percentage points. | [GSR validation, same last-holder rule on annotated boxes](docs/player-suggestions.md) |
+
+## How we review a clip
+
+Check the shirt colours, missed players and camera changes before using an arrow or a distance.
+The video overlay withholds pass and pressure advice when fewer than two teams have positions on the map.
+A player without a team can still block a lane. Verify the footage even when both teams appear.
+
+The [video possession estimate](docs/possession-baseline.md) requires sustained control. A suggestion
+describes one moment. Coverage is the fraction of source frames assigned to a team. Team shares use
+only that assigned time. Zero coverage leaves both shares undefined. A detected cut skips possession for
+the segment. Select a continuous shot and inspect the timeline before drawing conclusions.
+The benchmark above credits gaps to the last holder and uses a different denominator.
 
 ## From a fresh clone to the first notebook
 
@@ -37,17 +76,34 @@ Runtime verification was performed on WSL2/Linux x86-64 with Python 3.12 and an 
 
 The setup flag selects the installed PyTorch build. The Streamlit app currently explicitly runs its detector on CPU even in a CUDA environment. The package and hardware verification in setup explicitly use the selected device.
 
-**3. Explore.** JupyterLab opens [02_dataset_preparation.ipynb](notebooks/02_dataset_preparation.ipynb). Select the Python 3 kernel offered by this server and **Kernel → Restart Kernel and Run All Cells**. The first audit should report **612 images: 512 train, 100 validation; 10,136 boxes**. Continue through the class distributions, box sizes and original frames with annotations. Section 6 runs YOLO26n on the validation split at two resolutions and can take longer on a laptop. Generated reports go into `outputs/dataset_preparation/<run>/`. Stop the server with Ctrl+C in its terminal. Later, only the `lab` command is needed.
+**3. Explore.** JupyterLab opens [02_dataset_preparation.ipynb](notebooks/02_dataset_preparation.ipynb). Select the Python 3 kernel offered by this server and **Kernel > Restart Kernel and Run All Cells**. The first audit should report **612 images: 512 train, 100 validation; 10,136 boxes**. Continue through the class distributions, box sizes and original frames with annotations. Section 6 runs YOLO26n on the validation split at two resolutions and can take longer on a laptop. Generated reports go into `outputs/dataset_preparation/<run>/`. Stop the server with Ctrl+C in its terminal. Later, only the `lab` command is needed.
 
 **PyCharm alternative:** run setup once, open the project, select `.venv\Scripts\python.exe` as interpreter and notebook kernel, then run Notebook 02. For a faster first inference open [Notebook 01](notebooks/01_exploration_and_baseline.ipynb), which selects seven images reproducibly from the original training split and reads their matching labels in place. No sample directories, image copies or manual pairing are needed. Both notebooks use the same raw data; the source train/validation split is preserved.
 
-## Analyse an uploaded image
+## Run the app
 
-After setup, start the local web app from the project root:
+For a first photo, choose the pretrained detector installed by setup. For the full analysis, install
+the video dependency and supply these local files relative to the repository root.
 
-```powershell
-py -3.12 scripts/setup.py app
-```
+| Path | Source |
+| --- | --- |
+| `outputs/training/20261122T001834433305Z/weights/best.pt` | Our combined YOLO26n checkpoint |
+| `outputs/training/20261122T001834433305Z/manifest.json` | Matching training manifest with the checkpoint hash |
+| `models/yolo26n-depth.pt` and `models/Arial.ttf` | Release URLs and SHA-256 values in [the model manifest](models/MANIFEST.json) |
+
+The combined weights and restricted videos are excluded from Git. To use another authorised training
+run, set both paths in [tracking.yaml](configs/tracking.yaml). The photo detector override applies
+only to object detection. Use FFmpeg with libx264 on PATH for browser playback when OpenCV falls back to mp4v.
+
+| From the project root | Windows PowerShell | Linux or WSL |
+| --- | --- | --- |
+| Install tracking | `.venv/Scripts/python.exe -m pip install -r requirements-video.txt` | `.venv/bin/python -m pip install -r requirements-video.txt` |
+| Start Streamlit | `py -3.12 scripts/setup.py app` | `python3.12 scripts/setup.py app` |
+| Run the tests | `.venv/Scripts/python.exe -m unittest discover -s tests` | `.venv/bin/python -m unittest discover -s tests` |
+
+The dataset preparation tests require a filesystem that supports hard links.
+
+### Analyse a photo or video
 
 Open http://127.0.0.1:8501 if the browser does not open automatically. Upload a JPEG
 or PNG (up to 10 MiB and 20 megapixels), choose the input size and minimum score,
@@ -73,7 +129,7 @@ source metadata. The pretrained model detects general classes such as `person`
 and `sports ball`; it does not yet distinguish teams or player/referee roles.
 
 Below the result, **Analyse space and pressure** runs the picture pipeline of
-[player suggestions](docs/player-suggestions.md) on the CPU: slide, table per player, notes and limits.
+[player suggestions](docs/player-suggestions.md) on the CPU: tactical overview, a table per player and a distance map with nearest visible opponents.
 It needs the fine-tuned detector weights named in `configs/tracking.yaml` with their training
 manifest and `models/yolo26n-depth.pt`; both are checked against their manifests before loading.
 
@@ -82,8 +138,7 @@ video, movement per player, who closes down whom and the suggestions second by s
 `lap` as pinned in `requirements-video.txt`. Clips up to 50 MiB are accepted and at most 20 seconds are analysed.
 
 This version supports still images and short uploaded clips. Live feeds are a
-separate step. The launcher binds to localhost; each browser session owns its model.
-This is a local project app, not a public multi-user deployment.
+separate step. The launcher binds to localhost. Each browser session owns its model.
 
 App checks (after installing the dependencies):
 
@@ -107,7 +162,7 @@ Setup verifies the reference image and label contents on repeat runs. Existing i
 - [Baseline method and interpretation](BASELINE_SETUP.md): class mapping, matching, metrics and run manifests.
 - [Datasheet (Markdown)](docs/datasheet/datasheet.md) · [PDF](docs/datasheet/datasheet_draft.pdf) · [LaTeX source](docs/datasheet/datasheet_draft.tex) · [BibTeX](docs/datasheet/references.bib): six datasets, provenance, licences and known limitations.
 - [Model comparison](configs/model_comparison.yaml) and [scoring](configs/scoring.yaml): separate experiments for YOLOv8n, YOLO12n and YOLO26n. Other datasets, model weights and historical audit/report paths in those configs are **not** prerequisites for either onboarding notebook. Reproducing those experiments requires their inputs and matching audit reports.
-- Video tracking and tactical metrics are separate project goals. Tasks are managed in GitHub Issues and Projects.
+- [Training data](configs/training_set.yaml), [training](configs/training.yaml), [detector scoring](configs/report-scoring-common.yaml) and [pass and possession checks](configs/possession.yaml). Historical evaluations need the corresponding authorised data and run manifests.
 
 ## If setup stops
 

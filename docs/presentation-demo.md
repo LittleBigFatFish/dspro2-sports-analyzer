@@ -50,13 +50,24 @@ frames. Left and right correspond to the clip-local team labels. The app suppres
 control is assigned and skips possession when a cut is detected. Exported times start at the selected segment.
 Use the matching trimmed segment for replay.
 
-Open `app/possession_replay.html` in a modern browser. Select a `possession.json` from Johan's single-shot
+Open `app/possession_replay.html` in a modern browser. Select a `possession.json` from the single-shot
 baseline and the matching original video. The replay shows each estimated state over time. Seek with the
 timeline or scrubber. It recalculates coverage from the exported intervals and displays team shares when
 there is assigned time. Compare the displayed duration with the source clip and select the exact matching video.
 
-The Hofer smoke export is a useful failure case. The model assigned neither team on 383 frames and had 0%
-coverage. Show this separately from the successful suggestions demo. Timo's possession/pass estimate in
-`scripts/run_possession.py` uses a different last-holder rule. Cite its evaluation separately and describe
-pass options in the app as recommendations. Goal detection, manual depth validation and annotated end-to-end
-possession acceptance still require separate evidence.
+## What we checked
+
+The original [Hofer export](possession-baseline.md) covered all 383 frames.
+It contained 38 free and 345 unknown frames. No team share could be calculated.
+In a separate five-second upload from the same recording, the app detected a cut
+and skipped possession. Skipping a clip produces no coverage value.
+
+For video we keep the instantaneous ball holder separate from sustained possession.
+If fewer than two teams have mapped players, we clear held pass arrows and withhold
+pressure and pass advice. The app counts rendered frames with missing team assignments,
+a missing opponent or a failed perspective fit. The counts can overlap. Check the
+original recording, particularly if the teams wear similar colours.
+
+We introduced this display rule after the benchmark. The published results in
+[player suggestions](player-suggestions.md) refer to the original analysis.
+See also the [manual depth comparison](wp14-depth-validation.md).

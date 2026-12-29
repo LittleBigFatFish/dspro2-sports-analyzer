@@ -10,21 +10,12 @@ to the reference teams by shirt appearance before comparing possession.
 
 ### Activate the Python environment and run the tests
 
-On the GPU machine, we run from the possession worktree and activate the
-existing Python 3.12 CUDA environment from the training worktree. A separate
-Git worktree does not contain or activate that environment automatically.
+From the repository root, activate the Python 3.12 environment prepared
+with the [setup instructions](../README.md). The tracking configuration
+defaults to CUDA device 0. The Streamlit upload workflow runs on CPU.
 
 ```bash
-cd /home/johan/projects/dspro2-possession &&
-source /home/johan/projects/dspro2-training/.venv-cuda/bin/activate &&
-command -v python &&
-python --version
-```
-
-Keep using the same terminal, or repeat the activation in a new one. On
-another machine, use the path to its own project environment.
-
-```bash
+source .venv-cuda/bin/activate
 python -m unittest tests.test_analytics tests.test_skillcorner tests.test_skillcorner_eval \
   tests.test_tracking tests.test_team_split_video tests.test_report_table
 ```
@@ -33,8 +24,7 @@ python -m unittest tests.test_analytics tests.test_skillcorner tests.test_skillc
 
 For a single local clip we use `--video`. This path requires no MultiSports
 dataset or annotation file. After activating the environment, set `VIDEO` to
-the path of a local, approved single-shot CFR clip. Run the following from
-`/home/johan/projects/dspro2-possession`:
+the path of a local, approved single-shot CFR clip. Run these commands from the repository root.
 
 ```bash
 (
@@ -55,9 +45,7 @@ the path of a local, approved single-shot CFR clip. Run the following from
 
 We keep the checkpoint and its original manifest available at the configured
 paths, including when we use a local video. The tracking manifest identifies
-the local clip as a visual review without ground truth. Compare the resulting
-intervals with our separately annotated reference before using the numbers in
-the report.
+the local clip as a visual review without ground truth. Assessing accuracy requires separate manual annotations of possession intervals.
 
 ### Prepare the Hofer review clip
 
@@ -140,9 +128,9 @@ The export separates explainable free-ball estimates from unknown observations.
   time determine estimated possession. A missing ball or an ambiguous team is
   unknown. A supported ball outside the radius of all tracked players is
   estimated as free; missing players can make that estimate wrong.
-- On a development clip, we review a false ball candidate, an occlusion and a
+- For a future validation, review a false ball candidate, an occlusion and a
   real possession change, then freeze the settings. On a separate check clip,
-  we annotate Team 1, Team 2, free and unknown intervals using original source
+  annotate Team 1, Team 2, free and unknown intervals using original source
   time before comparing them to the output.
 - We record team assignment on reviewed tracks, possession seconds and shares,
   coverage, error versus the reference and one failure case. The contact sheet
@@ -171,7 +159,7 @@ checkpoint. From the repository root, activate the existing CUDA environment and
 set VIDEO to the absolute path of the review copy. Use a new output path:
 
 ```bash
-training_run="$HOME/projects/dspro2-training/outputs/training/20261122T001834433305Z"
+training_run="$PWD/outputs/training/20261122T001834433305Z"
 mkdir -p "$PWD/outputs"
 output=$(mktemp -d "$PWD/outputs/hofer-confidence.XXXXXX")
 python -m scripts.sweep_ball_confidence \
@@ -226,22 +214,11 @@ scene.
 Keep the baseline thresholds fixed. This clip provides a documented detector
 miss and smoke-test evidence for the export, alongside the observed failures
 in team separation and possession coverage. Wider video acceptance requires
-a separate annotated clip. The Streamlit overlay remains follow-up work.
+a separate annotated clip. The [Video page](presentation-demo.md#possession-evidence)
+reports sustained control for continuous shots. We skip the estimate after a detected cut.
 
-## GPU and laptop handoff
+## Benchmark and app estimates
 
-We prioritise the real-clip possession check, then identify any missing
-YOLOv8n / YOLO12n / YOLO26n runs. The shared evaluation and timing entry points
-are `scripts/run_model_comparison.py`, `scripts/score_comparison.py` and
-`scripts/run_latency.py`. Timo's report configs and `scripts/report_table.py`
-can reuse existing predictions. For the architecture comparison, keep the
-dataset, image size, class mapping and evaluation protocol matched and report
-the head variant. Keep tuning/shared validation separate from independent
-evaluation. We leave data-size ablation separate from this comparison.
-
-For the laptop we take portable summaries rather than replaying video
-inference: the team/possession JSON, labelled intervals if shareable, the
-report table and timing summary, Optical Flow evaluation summaries with
-coverage, and WP14 predictions/reference metadata. We record the commit,
-settings, provenance and approved location for each artefact. The reported
-flow speeds use approximate metre estimates and should retain that label.
+The [SoccerNet comparison](player-suggestions.md) uses the last holder to assign gaps.
+The app leaves unsupported intervals unknown. Its coverage measures assigned time
+over all source frames. We cannot transfer a benchmark score to the app.
