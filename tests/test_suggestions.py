@@ -145,6 +145,19 @@ class SuggestTests(unittest.TestCase):
         self.assertIn('no opponent seen', result['texts'][1])
         self.assertEqual(suggest(dict(frame, ball=None), SETTINGS)['texts'][2], 'free, no opponent seen')
 
+    def test_video_withholds_pass_without_a_located_opponent(self):
+        players = [person(1, 'left', 0, 0), person(2, 'left', 10, 0)]
+        for extra in ([], [person(3, None, 5, 0)], [person(3, 'right', None, None)],
+                      [person(3, None, 5, 0, role='referee')]):
+            with self.subTest(extra=extra):
+                frame = frame_of(players + extra, ball=(0.3, 0))
+                result = suggest(frame, SETTINGS, require_opponents=True)
+                self.assertEqual(result['holder'], 1)
+                self.assertEqual(result['links'], [])
+                self.assertEqual(set(kinds(result).values()), {'none'})
+                self.assertIn('no opponent located on the map', result['notes'])
+        self.assertEqual(suggest(attack(), SETTINGS, require_opponents=True), suggest(attack(), SETTINGS))
+
     def test_no_teams_at_all(self):
         frame = frame_of([person(1, None, 0, 0), person(2, None, 10, 0)], ball=(0.3, 0))
         result = suggest(frame, SETTINGS)

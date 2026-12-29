@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 354" role="img" aria-labelledby="title">
+<title id="title">Ball AP50 on six SoccerNet games at 1280 pixels</title>
+<rect width="880" height="354" fill="white"/>
+<g font-family="Arial, sans-serif" fill="#162D43" font-size="18">
+<text x="22" y="32" font-size="23" font-weight="bold">Ball detection on six SoccerNet games</text>
+<text x="22" y="59" fill="#465E71">AP50 at 1,280 pixels   /   3,210 frames   /   3,004 labelled balls</text>
+<text x="22" y="107">YOLOv8n</text><rect x="227" y="90" width="247.61" height="20" fill="#42638D"/><text x="489.61" y="107">0.173</text>
+<text x="22" y="147">YOLO12n</text><rect x="227" y="130" width="256.09" height="20" fill="#42638D"/><text x="498.09" y="147">0.179</text>
+<text x="22" y="187">YOLO26n</text><rect x="227" y="170" width="288.98" height="20" fill="#42638D"/><text x="530.98" y="187">0.202</text>
+<path d="M22 208 H850" stroke="#D2DCE4"/>
+<text x="22" y="241">Football</text><rect x="227" y="224" width="329.28" height="20" fill="#087561"/><text x="571.28" y="241">0.230</text>
+<text x="22" y="281">Football + Tracking</text><rect x="227" y="264" width="473.52" height="20" fill="#087561"/><text x="715.52" y="281">0.331</text>
+<text x="22" y="321">All three sources</text><rect x="227" y="304" width="449.99" height="20" fill="#087561"/><text x="691.99" y="321">0.315</text>
+<text x="22" y="340" font-size="16" fill="#465E71">Top three rows use pretrained weights. The remaining rows use fine-tuned YOLO26n.</text>
+</g></svg>

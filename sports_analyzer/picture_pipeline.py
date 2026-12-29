@@ -15,7 +15,8 @@ from scripts.analyze_picture import (CREDIT, ROOT, depth_of, detector_confidence
 from scripts.run_box_depth import load_model
 from scripts.run_tracking import checked_weights, shown
 from sports_analyzer.image_io import encode_png
-from sports_analyzer.picture import ball_holder, draw_slide, picture_frame, table_groups
+from sports_analyzer.picture import (ball_holder, draw_map, draw_picture, draw_slide, nearest_opponent,
+                                     picture_frame, table_groups)
 
 CONFIG = 'configs/picture.yaml'
 COLUMNS = ('tag', 'team', 'role', 'kind', 'text')
@@ -126,6 +127,29 @@ def slide_png(slide):
     return encode_png(Image.fromarray(cv2.cvtColor(slide, cv2.COLOR_BGR2RGB)))
 
 
+def distance_views(image, frame, style, root):
+    """Use the same player IDs and ground positions as the tactical slide."""
+    players = [p for p in frame['players'] if p['role'] != 'referee']
+    if not any(p['position'] is not None for p in players):
+        return None
+
+    rows, pairs = [], set()
+    for player in players:
+        near = nearest_opponent(frame, player)
+        i = player['id']
+        if near is not None:
+            pairs.add(tuple(sorted((i, near[0]))))
+        rows.append({'Player': f'P{i}', 'Team': player['team'] or 'Unknown',
+                     'Nearest opponent': f'P{near[0]}' if near is not None else None,
+                     'Estimated distance (m)': round(near[1], 1) if near is not None else None})
+
+    # Keep one line per pair, even when the two players are each other's nearest opponent.
+    links = [(a, b, 'nearest') for a, b in sorted(pairs)]
+    plain = dict(style, space=False)
+    return dict(photo=slide_png(draw_picture(image, frame, links, plain, root)),
+                ground=slide_png(draw_map(frame, links, plain, root)), rows=rows)
+
+
 def analyse_picture(pipeline, image, name='picture'):
     """Frame, texts, links, kinds, ball holder, table rows, notes and slide of one BGR picture, with the settings used
     and the seconds per step."""
@@ -139,10 +163,12 @@ def analyse_picture(pipeline, image, name='picture'):
     holder = ball_holder(links, kinds)
     credit = f'Picture: uploaded {name}. Boxes: {CREDIT["detector"]}. Depth: {CREDIT["depth"]}.'
     slide = draw_slide(image, frame, texts, links, p.style, kinds, title_for(name, frame, holder), credit, p.root)
+    distances = distance_views(image, frame, p.style, p.root)
     end = time.perf_counter()
     seconds = dict(detector=detected - start, depth=depth_done - detected, rules_and_drawing=end - depth_done,
                    total=end - start)
     return dict(frame=frame, texts=texts, links=links, kinds=kinds, holder=holder,
                 rows=player_rows(frame, texts, kinds, holder), notes=list(frame['notes']), slide=slide,
+                distances=distances,
                 settings=used_settings(p.settings, p.detector_settings),
                 seconds={k: round(v, 2) for k, v in seconds.items()})

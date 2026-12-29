@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import streamlit as st
+import yaml
 
 # Streamlit executes this file as a script, so expose the repository package.
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,8 +40,13 @@ class CombinedModelError(ValueError):
 
 
 def combined_path():
-    configured = os.environ.get('FOOTBALL_COMBINED_CHECKPOINT') or 'models/combined.pt'
-    return ROOT / Path(configured).expanduser()
+    configured = os.environ.get('FOOTBALL_COMBINED_CHECKPOINT')
+    if configured:
+        return ROOT / Path(configured).expanduser()
+    tracking = yaml.safe_load((ROOT / 'configs/tracking.yaml').read_text(encoding='utf-8'))
+    trained = ROOT / tracking['weights']
+    legacy = ROOT / 'models/combined.pt'
+    return legacy if not trained.is_file() and legacy.is_file() else trained
 
 
 def load_detector(path, combined):
@@ -59,21 +65,50 @@ def suggestion_pipeline():
     return load_pipeline(ROOT, device='cpu')
 
 
+def show_distances(view):
+    st.caption('The same player IDs appear in both views. Lines connect each player to their nearest '
+               'visible opponent. The table shows who is nearest to whom.')
+    if view is None:
+        st.info('No player could be placed on the ground map. Try a wider view with more players.')
+        return
+
+    photo, ground = st.columns(2)
+    for column, title, key in ((photo, 'Match photo', 'photo'), (ground, 'Local ground map', 'ground')):
+        with column:
+            st.write(f'**{title}**')
+            st.image(view[key], width='stretch')
+            st.download_button(f'Download {title.lower()} as PNG', data=view[key],
+                               file_name=f'football-{key}-distances.png', mime='image/png', on_click='ignore')
+
+    st.caption('Distances are estimates from one camera. The map shows relative positions, '
+               'without pitch coordinates. Missing positions or team assignments leave gaps in the table.')
+    if any(row['Nearest opponent'] is not None for row in view['rows']):
+        st.dataframe(view['rows'], hide_index=True)
+    else:
+        st.info('No opposing pair could be placed. Check the team split and the visible players.')
+    with st.expander('How accurate are these estimates?'):
+        st.write('On 1,470 sampled SoccerNet GSR test frames, our photo pipeline had a median relative '
+                 'distance error of 9.3% on matched pairs. The nearest opponent agreed with the reference '
+                 'in 81.8% of the comparisons.')
+        st.caption('These are benchmark results across many photos. They cannot tell us the error in this photo.')
+
+
 def show_suggestions(image, name):
-    st.subheader('Player suggestions')
+    st.subheader('Tactical analysis')
     settings = fixed_settings(ROOT)
     st.caption(f"Fine-tuned YOLO26n from our training run with fixed settings: "
                f"input size {settings['imgsz']}, person confidence {settings['person_confidence']}, "
                f"ball confidence {settings['ball_confidence']}. Takes some seconds on the CPU.")
-    if st.button('Suggest for every player'):
+    st.caption('Analyse space and pressure to compare the photo and the ground map under Player distances.')
+    if st.button('Analyse space and pressure'):
         st.session_state.pop('suggestions', None)
         try:
-            with st.spinner('Suggesting for every player …'):
+            with st.spinner('Analysing player positions …'):
                 result = analyse_picture(suggestion_pipeline(), to_bgr(image), name)
                 st.session_state.suggestions = {
                     'png': slide_png(result['slide']), 'rows': result['rows'],
                     'csv': rows_csv(result['rows']), 'notes': result['notes'],
-                    'seconds': result['seconds'],
+                    'seconds': result['seconds'], 'distances': result['distances'],
                 }
         except PipelineError as exc:
             st.error(str(exc))
@@ -86,12 +121,16 @@ def show_suggestions(image, name):
     suggestions = st.session_state.get('suggestions')
     if suggestions is None:
         return
-    st.image(suggestions['png'], width='stretch')
-    st.download_button('Download slide as PNG', data=suggestions['png'],
-                       file_name='football-suggestions.png', mime='image/png', on_click='ignore')
-    st.dataframe(suggestions['rows'], hide_index=True)
-    st.download_button('Download table as CSV', data=suggestions['csv'],
-                       file_name='football-suggestions.csv', mime='text/csv', on_click='ignore')
+    overview, distances = st.tabs(['Tactical overview', 'Player distances'])
+    with distances:
+        show_distances(suggestions['distances'])
+    with overview:
+        st.image(suggestions['png'], width='stretch')
+        st.download_button('Download slide as PNG', data=suggestions['png'],
+                           file_name='football-suggestions.png', mime='image/png', on_click='ignore')
+        st.dataframe(suggestions['rows'], hide_index=True)
+        st.download_button('Download table as CSV', data=suggestions['csv'],
+                           file_name='football-suggestions.csv', mime='text/csv', on_click='ignore')
     st.write(f"Notes: {'; '.join(suggestions['notes']) or 'nothing missing'}")
     seconds = suggestions['seconds']
     detector_column, depth_column, rules_column = st.columns(3)
@@ -102,15 +141,14 @@ def show_suggestions(image, name):
         st.markdown('\n'.join(f'- {line}' for line in SUGGESTION_LIMITS))
 
 
-def main():
-    st.set_page_config(page_title='Sports Analyzer', page_icon='⚽', layout='wide')
+def photo():
     st.title('Sports Analyzer')
-    st.write('Upload a football image and explore the detected objects.')
+    st.subheader('Photo analysis')
+    st.write('Detect players, referees and the ball, then explore distances, pressure and passing options.')
 
     with st.sidebar:
-        st.header('Analysis settings')
-        st.selectbox('Sport', ['Football'], disabled=True)
-        model_label = st.selectbox('Detector', [PRETRAINED_LABEL, COMBINED_LABEL])
+        st.header('Object detection')
+        model_label = st.selectbox('Detector', [COMBINED_LABEL, PRETRAINED_LABEL])
         combined = model_label == COMBINED_LABEL
         model_path = combined_path() if combined else MODEL_PATH
         imgsz = st.selectbox('Model input size', [640, 1280], index=int(combined),
@@ -120,13 +158,13 @@ def main():
         st.caption('Detects ball, player and referee.' if combined else
                    'Detects people and sports balls.')
 
-    uploaded = st.file_uploader('Choose an image', type=['jpg', 'jpeg', 'png'],
+    uploaded = st.file_uploader('Choose a photo', type=['jpg', 'jpeg', 'png'],
                                 max_upload_size=10)
     st.caption('JPEG or PNG · up to 10 MiB and 20 megapixels')
     if uploaded is None:
         for key in ('upload_id', 'image', 'result', 'suggestions'):
             st.session_state.pop(key, None)
-        st.info('Choose an image to start the analysis.')
+        st.info('Choose a photo to start the analysis.')
         return
 
     data = uploaded.getvalue()
@@ -164,9 +202,10 @@ def main():
         else:
             st.error('Model weights are missing. Run '
                      '`py -3.12 scripts/setup.py` from the project root, then reload this page.')
+        show_suggestions(image, getattr(uploaded, 'name', 'picture'))
         return
 
-    if st.button('Analyse image', type='primary'):
+    if st.button('Analyse photo', type='primary'):
         st.session_state.pop('result', None)
         try:
             with st.spinner('Detecting objects …'):
@@ -195,9 +234,9 @@ def main():
 
     result = st.session_state.get('result')
     with result_column:
-        st.subheader('Result')
+        st.subheader('Detections')
         if result is None:
-            st.info('Click “Analyse image” to see the result.')
+            st.info('Click “Analyse photo” to see the result.')
         else:
             st.caption(f"Detector: {result['model_label']} · CPU")
             st.image(result['png'], width='stretch')
@@ -229,4 +268,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    page = st.navigation([
+        st.Page(photo, title='Photo', default=True),
+        st.Page('pages/video.py', title='Video', url_path='Video'),
+    ], position='sidebar')
+    st.set_page_config(page_title='Sports Analyzer', page_icon='⚽', layout='wide',
+                       initial_sidebar_state='expanded')
+    page.run()

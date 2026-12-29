@@ -158,6 +158,68 @@ def holding(owners, segments, teams):
     return dict(held=shares(held), last_holder=shares(kept))
 
 
+def video_possession(frames, fps, radius, hold):
+    """Estimate possession on one continuous shot from accepted ball observations.
+
+    Frames are consecutive and one-based. Each accepted ball is a centre in
+    original pixels, or None if the observation could not be verified.
+    Player team labels are team_1, team_2 or None; positions use image mode.
+    """
+    if not all(math.isfinite(v) and v > 0 for v in (fps, radius, hold)):
+        raise ValueError('Video possession needs positive fps, radius and hold')
+    if not frames or any(f['frame'] != i for i, f in enumerate(frames, 1)):
+        raise ValueError('Video possession needs consecutive frames starting at frame 1')
+    minimum = max(1, math.ceil(hold * fps))
+    states, pending, start = [], None, 0
+    for index, frame in enumerate(frames):
+        player_id, distance = nearest(frame, mode='image')
+        player = next((p for p in frame['players'] if p['id'] == player_id), None)
+        team = player.get('team') if player else None
+        candidate = None
+        state = 'unknown'
+        if player is not None and distance > radius:
+            state = 'free'
+        elif team in ('team_1', 'team_2'):
+            candidate = player_id, team
+        if candidate != pending:
+            start, pending = index, candidate
+        states.append(state)
+        if candidate is not None:
+            length = index - start + 1
+            if length == minimum:
+                states[start:index + 1] = [team] * minimum
+            elif length > minimum:
+                states[index] = team
+
+    intervals, start = [], 0
+    for end in range(1, len(states) + 1):
+        if end == len(states) or states[end] != states[start]:
+            intervals.append(dict(start_frame=start + 1, end_frame_exclusive=end + 1,
+                                  start_s=start / fps, end_s=end / fps, state=states[start]))
+            start = end
+    counts = Counter(states)
+    attributed = counts['team_1'] + counts['team_2']
+    return dict(intervals=intervals,
+                seconds={key: counts[key] / fps for key in ('team_1', 'team_2', 'free', 'unknown')},
+                team_shares={key: counts[key] / attributed if attributed else None
+                             for key in ('team_1', 'team_2')},
+                coverage=attributed / len(states))
+
+
+def supported_ball_centres(candidates, min_confidence, max_step):
+    """Accept a unique box only when an adjacent frame supports its centre."""
+    if not 0 <= min_confidence <= 1 or not math.isfinite(max_step) or max_step <= 0:
+        raise ValueError('Invalid video ball confidence or motion limit')
+    centres = []
+    for boxes in candidates:
+        eligible = [centre(box) for box, score in boxes if score >= min_confidence]
+        centres.append(eligible[0] if len(eligible) == 1 else None)
+    return [point if point is not None and any(
+        centres[j] is not None and math.dist(point, centres[j]) <= max_step
+        for j in (i - 1, i + 1) if 0 <= j < len(centres)
+    ) else None for i, point in enumerate(centres)]
+
+
 def inside(point, polygon):
     x, y, polygon, hit = point[0], point[1], list(polygon), False
     for (x1, y1), (x2, y2) in zip(polygon, polygon[1:] + polygon[:1]):

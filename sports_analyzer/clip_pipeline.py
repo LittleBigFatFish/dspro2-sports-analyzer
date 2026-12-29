@@ -12,6 +12,7 @@ import time
 import cv2
 import numpy as np
 
+from scripts.check_team_split_video import possession_result
 from scripts.render_clip import ROOT, clip_items, display_setup, track_teams, write_clip
 from scripts.run_flow import per_frame
 from scripts.run_tracking import checked_weights, shown
@@ -212,6 +213,20 @@ def player_summary(items, events, fps, settings):
     return rows
 
 
+def clip_warnings(items):
+    """Count displayed frames with limited spatial or team information."""
+    notes = []
+    for label, count in (
+        ('Fewer than two teams on the map', sum(not m.get('both_teams', True) for m in items)),
+        ('No perspective fit', sum((m['frame'].get('ground_mode') or '').startswith('few_') for m in items)),
+        ('Players without a team', sum(any(p['role'] != 'referee' and p['team'] is None
+                                           for p in m['frame']['players']) for m in items)),
+    ):
+        if count:
+            notes.append(f'{label} in {count} of {len(items)} rendered frames')
+    return notes
+
+
 def clip_notes(items, cuts, plain):
     """Camera cuts, frames without a ground map and the share of player-frames without movement."""
     people = [p for m in items for p in m['frame']['players']]
@@ -237,6 +252,22 @@ def used_settings(p, fps, every):
                                                'panel_refresh_s', 'map_share', 'map_margin_m', 'centre_s')},
                 display_note='hold times, smoothing, panel refresh and map anchoring are display settings chosen by '
                              'eye, not tuned on anything')
+
+
+def clip_possession(stored, roles, teams, count, fps, cuts, root):
+    """Use the full-rate tracks and the same team labels as the rendered clip."""
+    if cuts:
+        return None
+    image = read_yaml(root / 'configs/analytics.yaml')['image']
+    gates = read_yaml(root / 'configs/teams_video.yaml')['possession']
+    settings = dict(radius=image['radius'], hold=image['hold'], **gates)
+    split = {track for track, role in roles.items() if role in ('player', 'goalkeeper')}
+    groups = {'left': 0, 'right': 1}
+    labels = {track: groups.get(team) for track, team in teams.items()}
+    report = possession_result(count, stored['tracks'], split, labels, stored['balls'],
+                               stored['shape'], fps, dict(settings=settings))
+    return dict(report, source_fps=fps, settings=settings, team_labels=dict(team_1='left', team_2='right'),
+                timebase='one-based source frames relative to the selected segment')
 
 
 def analyse_clip(pipeline, video_path, start=0.0, seconds=None, progress=None):
@@ -286,19 +317,21 @@ def analyse_clip(pipeline, video_path, start=0.0, seconds=None, progress=None):
         video = out.read_bytes()
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+    cuts = int(camera[:, CAMERA_COLUMNS.index('cut')].sum()) if len(camera) else 0
+    possession = clip_possession(stored, roles, teams, len(seen), fps, cuts, p.root)
     done = time.perf_counter()
     note(1.0, 'Done')
     items, settings = made['items'], p.setup['settings']
     gap = max(1, round(p.setup['video']['link_off_s'] * fps / every))
     events = closing_events(items, fps, gap)
-    cuts = int(camera[:, CAMERA_COLUMNS.index('cut')].sum()) if len(camera) else 0
     seconds_used = dict(track=tracked - began, teams=teamed - tracked, flow=flowed - teamed,
                         rules_and_render=done - flowed, total=done - began)
-    return dict(video=video, codec=code, fps=fps / every, frames=len(numbers),
+    return dict(video=video, codec=code, possession=possession, fps=fps / every, frames=len(numbers),
                 seconds_rendered=round(len(numbers) * every / fps, 2), shots=len(set(made['shots'])),
                 moments=[moment_of(items[i], fps, settings) for i in second_items(items, fps)],
                 players=player_summary(items, events, fps, settings), events=events,
-                notes=clip_notes(items, cuts, plain), seconds={k: round(v, 2) for k, v in seconds_used.items()},
+                warnings=clip_warnings(items), notes=clip_notes(items, cuts, plain),
+                seconds={k: round(v, 2) for k, v in seconds_used.items()},
                 settings=used_settings(p, fps, every))
 
 

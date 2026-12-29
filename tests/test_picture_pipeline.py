@@ -11,8 +11,8 @@ from PIL import Image
 
 from scripts.analyze_picture import suggester
 from sports_analyzer.annotations.yolo import Box
-from sports_analyzer.picture_pipeline import (Pipeline, PipelineError, analyse_picture, checked, fixed_settings,
-                                              load_pipeline, player_rows, read_settings, rows_csv, slide_png, to_bgr)
+from sports_analyzer.picture_pipeline import (Pipeline, PipelineError, analyse_picture, checked, distance_views,
+                                              fixed_settings, load_pipeline, player_rows, read_settings, rows_csv, slide_png, to_bgr)
 
 ROOT = Path(__file__).resolve().parents[1]
 GRASS, RED, BLUE = (40, 140, 40), (0, 0, 220), (220, 0, 0)
@@ -105,6 +105,32 @@ class WeightTests(unittest.TestCase):
                 load_pipeline(Path(folder) / 'none')
 
 
+class DistanceTests(unittest.TestCase):
+    def test_distances_use_ground_metres_and_exclude_referees_and_unplaced_players(self):
+        from unittest.mock import patch
+        scene_frame = frame([(1, 'left', 'player'), (2, 'right', 'player'), (3, None, 'referee'),
+                             (4, None, 'player'), (5, 'right', 'player')])
+        for p, xy in zip(scene_frame['players'], [(0, 0), (3, 4), (0, 0), (0.1, 0), None]):
+            p['position'] = xy
+        style = {'space': True}
+        canvas = np.zeros((4, 6, 3), np.uint8)
+        with patch('sports_analyzer.picture_pipeline.draw_picture', return_value=canvas) as photo, \
+                patch('sports_analyzer.picture_pipeline.draw_map', return_value=canvas) as ground:
+            view = distance_views(canvas, scene_frame, style, ROOT)
+        rows = view['rows']
+        self.assertEqual([row['Player'] for row in rows], ['P1', 'P2', 'P4', 'P5'])
+        self.assertEqual([row['Nearest opponent'] for row in rows], ['P2', 'P1', None, None])
+        self.assertEqual([row['Estimated distance (m)'] for row in rows], [5.0, 5.0, None, None])
+        self.assertEqual(photo.call_args.args[2], [(1, 2, 'nearest')])
+        self.assertEqual(ground.call_args.args[1], photo.call_args.args[2])
+        self.assertFalse(ground.call_args.args[2]['space'])
+        self.assertTrue(style['space'])
+
+    def test_no_usable_player(self):
+        self.assertIsNone(distance_views(None, frame([]), {}, ROOT))
+        self.assertIsNone(distance_views(None, frame([(1, None, 'referee')]), {}, ROOT))
+
+
 class AnalyseTests(unittest.TestCase):
     def test_one_picture_to_rows_slide_settings_and_seconds(self):
         image, boxes = scene()
@@ -114,6 +140,9 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(detector.calls, [('RGB', (1280, 720), settings['imgsz'],
                                            min(settings['person_confidence'], settings['ball_confidence']))])
         self.assertEqual(result['settings'], settings)
+        for key in ('photo', 'ground'):
+            self.assertTrue(result['distances'][key].startswith(b'\x89PNG'))
+        self.assertEqual(len(result['distances']['rows']), 8)
         self.assertEqual(len(result['rows']), 8)
         self.assertEqual({r['team'] for r in result['rows']}, {'left', 'right'})
         self.assertEqual(sorted(r['tag'] for r in result['rows']), sorted(f'P{i}' for i in range(1, 9)))

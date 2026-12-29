@@ -202,6 +202,10 @@ def build_frame(number, people, ball_box, shape, settings, moved, seconds, notes
         notes.append(f'fewer than {settings["min_people"]} people ({len(people)})')
     if not any(p['team'] in TEAMS for p in players):
         notes.append('no team split')
+    if any(p['role'] != 'referee' and p['team'] is None for p in players):
+        notes.append('some players have no team assignment')
+    if fit and fit['mode'].startswith('few_'):
+        notes.append('no perspective fit, distances may be unreliable')
     if ball_box is None:
         notes.append('no ball')
     if fit is None:

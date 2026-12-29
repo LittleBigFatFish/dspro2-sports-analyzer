@@ -16,8 +16,16 @@ from sports_analyzer.picture_pipeline import PipelineError
 APP = Path(__file__).resolve().parents[1] / 'app/streamlit_app.py'
 
 
+_REAL_IS_FILE = Path.is_file
+
+
+def weights_file(self, exists):
+    return exists if self.suffix == '.pt' else _REAL_IS_FILE(self)
+
+
 class FakeDetector:
     def __init__(self, boxes):
+        self.model = SimpleNamespace(names={0: 'ball', 1: 'player', 2: 'referee'})
         self.boxes = boxes
         self.calls = 0
 
@@ -37,12 +45,13 @@ class StreamlitAppTests(unittest.TestCase):
             app = AppTest.from_file(str(APP)).run()
         self.assertFalse(app.exception)
         self.assertEqual(app.title[0].value, 'Sports Analyzer')
+        self.assertEqual(app.selectbox[0].value, 'combined · fine-tuned YOLO26n')
         self.assertFalse(app.button)
 
     def test_analysis_rerun_and_settings_invalidation(self):
         detector = FakeDetector([Box('person', (20, 30, 50, 80), .9)])
         with patch('streamlit.file_uploader', return_value=self.upload()), \
-                patch('pathlib.Path.is_file', return_value=True), \
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
                 patch('sports_analyzer.inference.Detector', return_value=detector):
             app = AppTest.from_file(str(APP)).run()
             app.button[0].click().run()
@@ -62,14 +71,14 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertIn('readable', app.error[0].value)
         app = AppTest.from_file(str(APP))
         with patch('streamlit.file_uploader', return_value=self.upload()), \
-                patch('pathlib.Path.is_file', return_value=False):
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, False)):
             app.run()
         self.assertFalse(app.exception)
-        self.assertIn('Model weights are missing', app.error[0].value)
+        self.assertIn('Combined checkpoint is missing', app.error[0].value)
 
     def test_empty_result_and_removing_upload(self):
         with patch('streamlit.file_uploader', return_value=self.upload()), \
-                patch('pathlib.Path.is_file', return_value=True), \
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
                 patch('sports_analyzer.inference.Detector', return_value=FakeDetector([])):
             app = AppTest.from_file(str(APP)).run()
             app.button[0].click().run()
@@ -86,30 +95,33 @@ class StreamlitAppTests(unittest.TestCase):
         pretrained = FakeDetector([Box('person', (5, 5, 10, 20), .9)])
         combined = FakeDetector([Box('player', (5, 5, 10, 20), .9)])
         combined.model = SimpleNamespace(names={0: 'ball', 1: 'player', 2: 'referee'})
+        checkpoint = APP.parent / 'local' / 'combined.pt'
         with patch('streamlit.file_uploader', return_value=self.upload()), \
-                patch('pathlib.Path.is_file', return_value=True), \
-                patch.dict('os.environ', FOOTBALL_COMBINED_CHECKPOINT='/local/combined.pt'), \
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
+                patch.dict('os.environ', FOOTBALL_COMBINED_CHECKPOINT=str(checkpoint)), \
                 patch('sports_analyzer.inference.Detector', side_effect=[pretrained, combined]) as factory:
             app = AppTest.from_file(str(APP)).run()
+            app.selectbox[0].select('YOLO26n · pretrained').run()
             app.button[0].click().run()
-            app.selectbox[1].select('combined · fine-tuned YOLO26n').run()
+            app.selectbox[0].select('combined · fine-tuned YOLO26n').run()
             self.assertNotIn('result', app.session_state)
             app.button[0].click().run()
         self.assertFalse(app.exception)
-        self.assertEqual(factory.call_args.args, (Path('/local/combined.pt'),))
+        self.assertEqual(factory.call_args.args, (checkpoint,))
         self.assertEqual(factory.call_args.kwargs, {'device': 'cpu', 'nms': False})
         self.assertIn('combined', app.session_state['result']['model_label'])
         self.assertEqual((pretrained.calls, combined.calls), (1, 1))
 
     def test_missing_and_wrong_schema_for_combined(self):
+        checkpoint = APP.parent / 'missing' / 'best.pt'
         with patch('streamlit.file_uploader', return_value=self.upload()), \
-                patch.dict('os.environ', FOOTBALL_COMBINED_CHECKPOINT='/missing/best.pt'):
+                patch.dict('os.environ', FOOTBALL_COMBINED_CHECKPOINT=str(checkpoint)):
             app = AppTest.from_file(str(APP)).run()
-            app.selectbox[1].select('combined · fine-tuned YOLO26n').run()
-            self.assertIn('Combined checkpoint is missing at /missing/best.pt', app.error[0].value)
+            app.selectbox[0].select('combined · fine-tuned YOLO26n').run()
+            self.assertIn(f'Combined checkpoint is missing at {checkpoint}', app.error[0].value)
             wrong = FakeDetector([])
             wrong.model = SimpleNamespace(names={0: 'person'})
-            with patch('pathlib.Path.is_file', return_value=True), \
+            with patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
                     patch('sports_analyzer.inference.Detector', return_value=wrong):
                 app.run()
                 app.button[0].click().run()
@@ -119,16 +131,17 @@ class StreamlitAppTests(unittest.TestCase):
     def suggestions(self):
         rows = [{'tag': 'P1', 'team': 'left', 'role': 'player', 'kind': 'free', 'text': 'free'}]
         return {'slide': np.zeros((90, 160, 3), np.uint8), 'rows': rows, 'notes': ['no ball'],
+                'distances': None,
                 'seconds': {'detector': 1.2, 'depth': .3, 'rules_and_drawing': .2, 'total': 1.7}}
 
     def suggest_button(self, app):
-        return next(button for button in app.button if button.label == 'Suggest for every player')
+        return next(button for button in app.button if button.label == 'Analyse space and pressure')
 
     def test_suggestions_shown_kept_and_cleared_with_new_picture(self):
         # The cached pipeline of an earlier test would be reused otherwise.
         st.cache_resource.clear()
         with patch('streamlit.file_uploader', return_value=self.upload()), \
-                patch('pathlib.Path.is_file', return_value=True), \
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
                 patch('sports_analyzer.picture_pipeline.load_pipeline', return_value='pipeline') as load, \
                 patch('sports_analyzer.picture_pipeline.analyse_picture', return_value=self.suggestions()) as run:
             app = AppTest.from_file(str(APP)).run()
@@ -155,11 +168,29 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertNotIn('suggestions', app.session_state)
         self.assertEqual(len(app.dataframe), 0)
 
+    def test_distance_view_reuses_analysis(self):
+        st.cache_resource.clear()
+        result = self.suggestions()
+        png = self.upload().getvalue()
+        result['distances'] = dict(photo=png, ground=png, rows=[
+            {'Player': 'P1', 'Nearest opponent': 'P2', 'Estimated distance (m)': 5.0}])
+        with patch('streamlit.file_uploader', return_value=self.upload()), \
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
+                patch('sports_analyzer.picture_pipeline.load_pipeline', return_value='pipeline'), \
+                patch('sports_analyzer.picture_pipeline.analyse_picture', return_value=result) as run:
+            app = AppTest.from_file(str(APP)).run()
+            self.suggest_button(app).click().run()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual([tab.label for tab in app.tabs], ['Tactical overview', 'Player distances'])
+            self.assertEqual(len(app.dataframe), 2)
+            self.assertEqual(run.call_count, 1)
+
     def test_suggestions_missing_weights(self):
         st.cache_resource.clear()
         error = PipelineError('Missing file: outputs/training/run/weights/best.pt.')
         with patch('streamlit.file_uploader', return_value=self.upload()), \
-                patch('pathlib.Path.is_file', return_value=True), \
+                patch('pathlib.Path.is_file', lambda path: weights_file(path, True)), \
                 patch('sports_analyzer.picture_pipeline.load_pipeline', side_effect=error), \
                 patch('sports_analyzer.picture_pipeline.analyse_picture') as run:
             app = AppTest.from_file(str(APP)).run()

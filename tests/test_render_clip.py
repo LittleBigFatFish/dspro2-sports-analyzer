@@ -6,7 +6,7 @@ import numpy as np
 import yaml
 
 from scripts.render_clip import (belongs, display_setup, draw_map, frames_wanted, layout, map_room, panel_lines,
-                                 render, shots_of)
+                                 render, shots_of, steady)
 from sports_analyzer.clip import (anchor_centres, hold, hold_one, map_scale, median_spread, retag, rolling,
                                   stable_tags)
 from sports_analyzer.flow import CAMERA_COLUMNS
@@ -113,6 +113,27 @@ class ClipTests(unittest.TestCase):
         shots, cuts = shots_of(rows, [1, 2, 3, 4, 5, 6])
         self.assertEqual(shots, [0, 0, 0, 1, 1, 1])
         self.assertEqual(cuts, {4})
+
+    def test_lost_opponents_clear_held_pass_immediately(self):
+        def sample(both):
+            m = moment(('left', 'right') if both else ('left',))
+            m['frame']['moved'] = {}
+            m['result'] = dict(links=[(1, 3, 'pass')] if both else [], holder=1,
+                               texts={1: 'pass to P3' if both else 'opponents unavailable'})
+            m['closing'] = []
+            m['sits'] = {p['id']: dict(team=p['team'], label='free') for p in m['frame']['players']
+                         if p['team']}
+            return m
+
+        items = [sample(True), sample(False), sample(True)]
+        video = dict(VIDEO, link_on_s=0, link_off_s=1, panel_refresh_s=1)
+        settings = display_setup(ROOT / 'configs/clip.yaml')['settings']
+        steady(items, [0, 0, 0], video, settings, 25, 1)
+        self.assertEqual(items[0]['links'], [(1, 3, 'pass')])
+        self.assertEqual(items[1]['links'], [])
+        self.assertEqual(items[1]['holder_text'], 'opponents unavailable')
+        self.assertIn('unavailable', panel_lines(items[1], video, False)[1])
+        self.assertEqual(items[2]['links'], [(1, 3, 'pass')])
 
     def test_panel_lines(self):
         frame = dict(frame=10, ball=(0, 0), ground_map=True,

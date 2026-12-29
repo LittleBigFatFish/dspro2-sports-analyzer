@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Football Analyzer | Possession replay</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101820; color: #edf3f7; }
+  [hidden] { display: none !important; }
+  body { max-width: 1150px; margin: 0 auto; padding: 2rem; }
+  h1 { margin-bottom: .4rem; }
+  p, label { line-height: 1.5; }
+  .muted { color: #b8c8d4; }
+  .inputs, .metrics { display: flex; flex-wrap: wrap; gap: 1rem; }
+  .metrics div { min-width: 9rem; padding: .7rem 1rem; background: #1c2b37; border-radius: .4rem; }
+  strong { display: block; font-size: 1.5rem; }
+  input[type=file] { display: block; margin-top: .4rem; }
+  video { width: min(100%, 960px); max-height: 55vh; display: block; margin: 1rem 0; background: #000; }
+  #timeline { display: flex; height: 1.5rem; }
+  #timeline button { border: 0; padding: 0; cursor: pointer; min-width: 0; }
+  #timeline button[aria-current="true"] { outline: 2px solid white; z-index: 1; }
+  .team_1 { background: #35a7c9; } .team_2 { background: #ed9470; }
+  .free { background: #c5b764; } .unknown { background: #586f80; }
+  .legend span { display: inline-block; width: .8rem; height: .8rem; margin: 0 .25rem 0 .8rem; }
+  #position { width: 100%; margin: .8rem 0; }
+  #warning { color: #ffbd87; }
+  table { width: 100%; border-collapse: collapse; margin: .8rem 0 0; }
+  td, th { padding: .45rem; border-bottom: 1px solid #42515e; text-align: left; }
+  button:focus-visible, input:focus-visible { outline: 2px solid white; }
+</style>
+<header>
+  <h1>Possession replay</h1>
+  <p class="muted">Review a recorded estimate alongside its original clip. Files stay on this device.</p>
+</header>
+<main>
+  <div class="inputs">
+    <label>Possession export <input id="reportFile" type="file" accept=".json,application/json"></label>
+    <label>Matching video <input id="videoFile" type="file" accept="video/*,.mp4,.webm"></label>
+  </div>
+  <p id="error" role="alert"></p>
+  <video id="video" controls playsinline hidden></video>
+  <section id="result" hidden>
+    <h2 id="clip"></h2>
+    <div class="metrics" id="metrics"></div>
+    <p id="warning"></p>
+    <div id="timeline" aria-label="Possession intervals"></div>
+    <input id="position" type="range" min="0" value="0" aria-label="Frame in the source clip">
+    <p id="reading"></p>
+    <p class="legend muted">
+      <span class="team_1"></span>Team 1 <span class="team_2"></span>Team 2
+      <span class="free"></span>Free <span class="unknown"></span>Unknown
+    </p>
+    <details>
+      <summary>Intervals and provenance</summary>
+      <p id="provenance" class="muted"></p>
+      <table>
+        <thead><tr><th>Start</th><th>End (exclusive)</th><th>Estimate</th></tr></thead>
+        <tbody id="intervalRows"></tbody>
+      </table>
+    </details>
+  </section>
+</main>
+<script>
+  'use strict';
+  const labels = {team_1: 'Team 1', team_2: 'Team 2', free: 'Free', unknown: 'Unknown'};
+  const byId = id => document.getElementById(id);
+  const video = byId('video');
+  const timeLabel = time => time.toFixed(2) + ' s';
+  const percent = share => (share * 100).toFixed(1) + '%';
+  let report = null;
+  let videoUrl = null;
+  let activeInterval = null;
+
+  function parseReport(data) {
+    const fps = data?.source_fps;
+    if (!Number.isFinite(fps) || fps <= 0 || !Array.isArray(data.intervals) || !data.intervals.length) {
+      throw new Error('Choose a possession export with a positive source FPS and at least one interval.');
+    }
+    let next = 1;
+    const counts = {team_1: 0, team_2: 0, free: 0, unknown: 0};
+    for (const interval of data.intervals) {
+      if (!interval || !Object.hasOwn(labels, interval.state) || interval.start_frame !== next ||
+          !Number.isSafeInteger(interval.end_frame_exclusive) || interval.end_frame_exclusive <= next) {
+        throw new Error('The export must contain continuous one-based intervals with recognised states.');
+      }
+      counts[interval.state] += interval.end_frame_exclusive - next;
+      next = interval.end_frame_exclusive;
+    }
+    const frames = next - 1;
+    const assigned = counts.team_1 + counts.team_2;
+    return {fps, frames, assigned, counts, intervals: data.intervals,
+            clip: typeof data.clip === 'string' ? data.clip : 'Clip',
+            tracksHash: typeof data.tracks_sha256 === 'string' ? data.tracks_sha256 : ''};
+  }
+
+  function addText(parent, tag, value) {
+    const item = document.createElement(tag);
+    item.textContent = value;
+    parent.append(item);
+    return item;
+  }
+
+  function updatePosition(offset, seek) {
+    if (!report) return;
+    const frame = Math.min(report.frames - 1, Math.max(0, offset));
+    const index = report.intervals.findIndex(item => frame + 1 < item.end_frame_exclusive);
+    byId('position').value = frame;
+    if (index !== activeInterval) {
+      const buttons = byId('timeline').children;
+      if (activeInterval !== null) buttons[activeInterval].removeAttribute('aria-current');
+      buttons[index].setAttribute('aria-current', 'true');
+      activeInterval = index;
+    }
+    const time = frame / report.fps;
+    byId('reading').textContent = `Frame ${frame + 1} · ${timeLabel(time)} · ${labels[report.intervals[index].state]}`;
+    if (seek && video.readyState >= 1) video.currentTime = time;
+  }
+
+  function checkDuration() {
+    if (!report || video.readyState < 1) return;
+    if (Math.abs(video.duration - report.frames / report.fps) > Math.max(0.1, 2 / report.fps)) {
+      byId('error').textContent = 'The video duration differs from the export. Check that this is the original clip.';
+    }
+  }
+
+  function showReport(parsed) {
+    report = parsed;
+    byId('clip').textContent = report.clip;
+    const {counts, assigned, frames, fps} = report;
+    const fields = {'Assigned coverage': percent(assigned / frames),
+                    'Team 1 share': assigned ? percent(counts.team_1 / assigned) : 'Unavailable',
+                    'Team 2 share': assigned ? percent(counts.team_2 / assigned) : 'Unavailable',
+                    'Unknown': timeLabel(counts.unknown / fps), 'Free': timeLabel(counts.free / fps)};
+    const metrics = byId('metrics');
+    metrics.replaceChildren();
+    for (const [label, value] of Object.entries(fields)) {
+      const metric = addText(metrics, 'div', label);
+      addText(metric, 'strong', value);
+    }
+    byId('warning').textContent = assigned
+      ? 'Team shares use assigned time. Coverage uses the full clip.'
+      : 'No possession was assigned to either team. This export cannot support a team possession split.';
+    const timeline = byId('timeline');
+    const rows = byId('intervalRows');
+    timeline.replaceChildren();
+    rows.replaceChildren();
+    for (const interval of report.intervals) {
+      const start = (interval.start_frame - 1) / fps;
+      const end = (interval.end_frame_exclusive - 1) / fps;
+      const button = addText(timeline, 'button', '');
+      button.className = interval.state;
+      button.style.flexGrow = String(interval.end_frame_exclusive - interval.start_frame);
+      button.title = `${timeLabel(start)} to ${timeLabel(end)} · ${labels[interval.state]}`;
+      button.setAttribute('aria-label', button.title);
+      button.addEventListener('click', () => updatePosition(interval.start_frame - 1, true));
+      const row = addText(rows, 'tr', '');
+      for (const value of [timeLabel(start), timeLabel(end), labels[interval.state]]) addText(row, 'td', value);
+    }
+    byId('provenance').textContent = `${frames} source frames at ${fps} fps` +
+      (report.tracksHash ? ` · Tracking export SHA-256 ${report.tracksHash}` : '');
+    byId('position').max = frames - 1;
+    activeInterval = null;
+    byId('result').hidden = false;
+    updatePosition(Math.floor(video.currentTime * fps), false);
+    checkDuration();
+  }
+
+  byId('reportFile').addEventListener('change', async event => {
+    const file = event.target.files[0];
+    report = null;
+    byId('result').hidden = true;
+    byId('error').textContent = '';
+    if (!file) return;
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error('The possession export exceeds 20 MiB.');
+      const parsed = parseReport(JSON.parse(await file.text()));
+      if (event.target.files[0] === file) showReport(parsed);
+    } catch (error) {
+      if (event.target.files[0] === file) byId('error').textContent = error.message;
+    }
+  });
+  byId('videoFile').addEventListener('change', event => {
+    const file = event.target.files[0];
+    byId('error').textContent = '';
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    videoUrl = file ? URL.createObjectURL(file) : null;
+    if (videoUrl) video.src = videoUrl;
+    else video.removeAttribute('src');
+    video.hidden = !file;
+    video.load();
+  });
+  video.addEventListener('loadedmetadata', checkDuration);
+  video.addEventListener('error', () => {
+    if (videoUrl) byId('error').textContent = 'The browser could not play this video. Try the original H.264 MP4.';
+  });
+  video.addEventListener('timeupdate', () => {
+    if (report) updatePosition(Math.floor(video.currentTime * report.fps + 1e-6), false);
+  });
+  byId('position').addEventListener('input', event => updatePosition(Number(event.target.value), true));
+</script>
+</html>
