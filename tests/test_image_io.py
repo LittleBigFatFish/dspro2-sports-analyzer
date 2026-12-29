@@ -38,6 +38,14 @@ class ImageIOTests(unittest.TestCase):
             with self.subTest(data=data[:10]), self.assertRaises(ValueError):
                 decode_image(data)
 
+    def test_uploads_stay_on_the_allowed_decoders_after_model_load(self):
+        for fmt in ('JPEG', 'PNG'):
+            data = image_bytes(Image.new('RGB', (10, 10)), fmt)
+            with self.subTest(fmt=fmt), patch.object(Image, 'open', side_effect=AssertionError):
+                self.assertEqual(decode_image(data).size, (10, 10))
+                with self.assertRaises(ValueError):
+                    decode_image(data[:12])
+
     def test_limits_checked(self):
         data = image_bytes(Image.new('RGB', (10, 10)))
         with patch('sports_analyzer.image_io.MAX_UPLOAD_BYTES', 5):
