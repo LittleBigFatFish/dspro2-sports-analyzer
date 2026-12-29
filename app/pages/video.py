@@ -118,13 +118,16 @@ def show_possession(report):
     left, right, coverage = st.columns(3)
     for column, label, key in ((left, 'Left team', 'team_1'), (right, 'Right team', 'team_2')):
         share = report['team_shares'][key]
-        column.metric(label, '—' if share is None else f'{share:.1%}')
+        column.metric(label, 'N/A' if share is None else f'{share:.1%}')
     coverage.metric('Coverage', f"{report['coverage']:.1%}")
     seconds = report['seconds']
     st.caption(f"Assigned {seconds['team_1'] + seconds['team_2']:.2f} s · "
                f"Free {seconds['free']:.2f} s · Unknown {seconds['unknown']:.2f} s")
     if report['coverage'] == 0:
-        st.info('No sustained control could be assigned to a team in this segment.')
+        st.info('No sustained control could be assigned to a team in this segment. '
+                'A ball holder in one frame is insufficient for a team share.')
+    st.caption('Free means the accepted ball was beyond the reach of every tracked player. '
+               'Unknown means control could not be established.')
     st.caption('Shares use assigned time. Coverage measures assigned time across the entire segment. '
                'Left and right refer to average team positions in this clip.')
     with st.expander('Possession timeline'):
@@ -151,6 +154,9 @@ def show_result(result):
     events.metric('Closing-down events', len(result['events']))
     duration.metric('Video analysed', f"{result['seconds_rendered']:g} s")
     st.caption('A player can receive a new tag when tracking breaks.')
+
+    if result.get('warnings'):
+        st.warning('Review team assignments and spacing. ' + '. '.join(result['warnings']))
 
     if 'possession' in result:
         show_possession(result['possession'])

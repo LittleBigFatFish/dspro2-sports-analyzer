@@ -94,6 +94,15 @@ class ClipPipelineTests(unittest.TestCase):
         self.assertEqual(unknown['team_shares'], dict(team_1=None, team_2=None))
         self.assertIsNone(cp.clip_possession(stored, {7: 'player'}, {}, 10, 10, 1, ROOT))
 
+    def test_clip_warnings_count_only_the_affected_frames(self):
+        good, partial = item(1), item(2)
+        partial['frame']['ground_mode'] = 'few_height'
+        partial['frame']['players'][0]['team'] = None
+        partial['both_teams'] = False
+        notes = cp.clip_warnings([good, partial])
+        for reason in ('No perspective fit', 'Players without a team', 'Fewer than two teams on the map'):
+            self.assertIn(f'{reason} in 1 of 2 rendered frames', notes)
+
     def test_video_map_follows_the_space_setting(self):
         self.assertTrue(display_setup(ROOT / cp.CONFIG, ROOT)['video']['space'])
         with tempfile.TemporaryDirectory() as folder:

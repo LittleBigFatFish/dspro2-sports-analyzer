@@ -125,6 +125,26 @@ class ClipPageTests(unittest.TestCase):
         self.assertTrue(any('P4 closes down P2 in 0.8 s' in m.value for m in app.markdown))
         self.assertEqual(fake.loads, 1)
 
+    def test_zero_coverage_and_skipped_possession_are_distinct(self):
+        zero = dict(coverage=0.0, team_shares=dict(team_1=None, team_2=None),
+                    seconds=dict(team_1=0, team_2=0, free=1, unknown=3), intervals=[])
+        for report, expected in [(zero, 'No sustained control'), (None, 'Camera cut detected')]:
+            with self.subTest(expected=expected):
+                fake, clip = FakePipeline(), upload()
+                fake.module.analyse_clip = lambda *args, **kwargs: dict(
+                    result(), possession=report, warnings=['No perspective fit in 1 of 100 rendered frames'])
+                app = self.click(self.page(fake, clip), fake, clip)
+                self.assertFalse(app.exception)
+                self.assertTrue(any(expected in item.value for item in app.info))
+                self.assertTrue(any('No perspective fit' in w.value for w in app.warning))
+                metrics = {m.label: m.value for m in app.metric}
+                if report is None:
+                    self.assertNotIn('Coverage', metrics)
+                else:
+                    self.assertEqual(metrics['Coverage'], '0.0%')
+                    self.assertEqual(metrics['Left team'], 'N/A')
+                    self.assertEqual(metrics['Right team'], 'N/A')
+
     def test_no_events_gives_one_sentence(self):
         fake, clip = FakePipeline(), upload()
         empty = dict(result(), events=[])

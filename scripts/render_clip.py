@@ -62,7 +62,7 @@ def moments(stored, camera, motion, numbers, teams, roles, tags, settings, words
     out = []
     for n in numbers:
         frame = retag(clip_frame(stored, camera, motion, n, teams, roles, settings, fps), tags)
-        out.append(dict(frame=frame, result=suggest(frame, words),
+        out.append(dict(frame=frame, result=suggest(frame, words, require_opponents=True),
                         sits=rules.player_situations(frame, words['situation']),
                         closing=closing_down(frame, settings['horizon'], settings['radius'])))
     return out
@@ -87,6 +87,10 @@ def steady(items, shots, video, settings, fps, every):
         if shots[i] != shot:
             links, owner, speeds, moves, texts, shot = {}, {}, {}, {}, {}, shots[i]
         frame, result = m['frame'], m['result']
+        # Clear held links and advice as soon as the opposing team disappears.
+        m['both_teams'] = len({s['team'] for s in m['sits'].values()}) >= 2
+        if not m['both_teams']:
+            links, owner, texts = {}, {}, {}
         present = {(a, b, k) for a, b, k in result['links'] if k in KINDS}
         present |= {(c['presser'], c['target'], 'closes') for c in m['closing']}
         m['holder'] = hold_one(owner, result['holder'], change)
@@ -99,7 +103,8 @@ def steady(items, shots, video, settings, fps, every):
         m['moved'] = {p['id']: rolling(moves, p['id'], frame['moved'].get(p['id']), smooth) for p in frame['players']}
         m['moving'] = {k for k, v in m['velocity'].items()
                        if v is not None and math.hypot(*v) * 3.6 >= settings['limits'][0]}
-        if counts is None or i % refresh == 0 or shots[i] != shots[i - 1]:
+        if (counts is None or i % refresh == 0 or shots[i] != shots[i - 1]
+                or items[i - 1]['both_teams'] != m['both_teams']):
             counts = panel_counts(m, settings)
         m['counts'] = counts
     return items
@@ -252,6 +257,9 @@ def panel_lines(m, video, plain):
     free = f'free attackers ({c["side"]}): {c["free"][c["side"]]}' if c['side'] in TEAMS else \
         'free: ' + ', '.join(f'{t} {c["free"][t]}' for t in TEAMS)
     states = ', '.join(f'{video["states"][s]} {c["states"][s]}' for s in video['states'] if c['states'][s])
+    if not m.get('both_teams', True):
+        return [first, 'Pressure and pass options unavailable. Fewer than two teams on the map.',
+                f'Moving: {states or "no movement known"}']
     return [first, second, f'{free}; under pressure: {pressure}', f'Moving: {states or "no movement known"}']
 
 

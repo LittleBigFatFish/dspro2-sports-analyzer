@@ -213,6 +213,20 @@ def player_summary(items, events, fps, settings):
     return rows
 
 
+def clip_warnings(items):
+    """Count displayed frames with limited spatial or team information."""
+    notes = []
+    for label, count in (
+        ('Fewer than two teams on the map', sum(not m.get('both_teams', True) for m in items)),
+        ('No perspective fit', sum((m['frame'].get('ground_mode') or '').startswith('few_') for m in items)),
+        ('Players without a team', sum(any(p['role'] != 'referee' and p['team'] is None
+                                           for p in m['frame']['players']) for m in items)),
+    ):
+        if count:
+            notes.append(f'{label} in {count} of {len(items)} rendered frames')
+    return notes
+
+
 def clip_notes(items, cuts, plain):
     """Camera cuts, frames without a ground map and the share of player-frames without movement."""
     people = [p for m in items for p in m['frame']['players']]
@@ -316,7 +330,8 @@ def analyse_clip(pipeline, video_path, start=0.0, seconds=None, progress=None):
                 seconds_rendered=round(len(numbers) * every / fps, 2), shots=len(set(made['shots'])),
                 moments=[moment_of(items[i], fps, settings) for i in second_items(items, fps)],
                 players=player_summary(items, events, fps, settings), events=events,
-                notes=clip_notes(items, cuts, plain), seconds={k: round(v, 2) for k, v in seconds_used.items()},
+                warnings=clip_warnings(items), notes=clip_notes(items, cuts, plain),
+                seconds={k: round(v, 2) for k, v in seconds_used.items()},
                 settings=used_settings(p, fps, every))
 
 

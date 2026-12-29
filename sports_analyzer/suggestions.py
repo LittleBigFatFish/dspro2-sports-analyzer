@@ -220,9 +220,10 @@ def add_movement(frame, settings, out, people):
             target.setdefault('closed_by', []).append(item['presser'])
 
 
-def suggest(frame, settings):
+def suggest(frame, settings, *, require_opponents=False):
     """{players: {id: dict(kind, text, partner)}, texts: {id: text}, links: [(id, id, kind)], holder, notes}.
 
+    Video can withhold tactical advice when fewer than two teams have positions on the map.
     `settings` from load_settings, or a configs/suggestions.yaml dict, read with the configs it names.
     """
     settings = settings if 'pass_rule' in settings else settings_from(settings)
@@ -230,7 +231,10 @@ def suggest(frame, settings):
     sits = rules.player_situations(frame, settings['situation'])
     who, notes = find_holder(frame, settings, sits, people)
     out, links = {p['id']: entry('none', why) for p in frame['players'] if (why := why_not(p))}, []
-    if who is None:
+    if require_opponents and sits and len({s['team'] for s in sits.values()}) < 2:
+        notes.append('no opponent located on the map')
+        out.update({k: entry('none', 'cannot assess pressure or passes without opponents') for k in sits})
+    elif who is None:
         out.update({k: label_entry(s, people, settings['situation']) for k, s in sits.items()})
     else:
         found, links = with_ball(frame, settings, who, sits, people)
