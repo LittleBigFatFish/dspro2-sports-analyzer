@@ -20,6 +20,14 @@ def sha256(path):
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
+def read_photo(path):
+    """Use the same RGB upload decoder and BGR conversion as the Photo page."""
+    from sports_analyzer.image_io import decode_image
+    from sports_analyzer.picture_pipeline import to_bgr
+
+    return to_bgr(decode_image(path.read_bytes()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--clip', type=Path, required=True)
@@ -46,16 +54,19 @@ def main():
     print(f'Rehearsal outputs: {output}', flush=True)
 
     if args.image is not None:
-        from sports_analyzer.image_io import decode_image
         from sports_analyzer.picture_pipeline import analyse_picture, load_pipeline, rows_csv, slide_png
 
-        image = analyse_picture(load_pipeline(ROOT, device='cpu'), decode_image(args.image.read_bytes()),
-                                args.image.name)
+        photo = read_photo(args.image)
+        image = analyse_picture(load_pipeline(ROOT, device='cpu'), photo, args.image.name)
         (output / 'suggestions.png').write_bytes(slide_png(image['slide']))
         (output / 'players.csv').write_bytes(rows_csv(image['rows']))
         if image['distances'] is not None:
             for key in ('photo', 'ground'):
                 (output / f'football-{key}-distances.png').write_bytes(image['distances'][key])
+            pairs = sum(row['Nearest opponent'] is not None for row in image['distances']['rows'])
+            print(f'Player distances: {pairs} players with a nearest opponent.')
+        else:
+            print('Player distances unavailable. Try a wider photo.')
         print(f'Image: {len(image["rows"])} player rows in {image["seconds"]["total"]:.2f} s', flush=True)
 
     last_message = None
@@ -93,6 +104,9 @@ def main():
     )
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     print(f'Clip: {len(result["players"])} player tags, {result["frames"]} rendered frames, codec {codec}.')
+    print(f'Clip analysis and rendering: {result["seconds"]["total"]:.2f} s before browser conversion.')
+    if result['possession'] is not None:
+        print(f'Possession coverage: {result["possession"]["coverage"]:.1%}')
     if warning:
         print(warning)
     print(f'Rehearsal complete: {output}')
