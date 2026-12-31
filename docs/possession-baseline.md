@@ -214,7 +214,7 @@ scene.
 Keep the baseline thresholds fixed. This clip provides a documented detector
 miss and smoke-test evidence for the export, alongside the observed failures
 in team separation and possession coverage. Wider video acceptance requires
-a separate annotated clip. The [Video page](presentation-demo.md#possession-evidence)
+a separate annotated clip. The [Video page](usage.md#possession-evidence)
 reports sustained control for continuous shots. We skip the estimate after a detected cut.
 
 ## Benchmark and app estimates
